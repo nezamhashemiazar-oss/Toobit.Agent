@@ -64,7 +64,7 @@ public class TradeGuardTests
     [Fact]
     public async Task Live_Chat_NeedsConfirm_ThenSends()
     {
-        var (kernel, guard, fake) = Build(o => o.Trading.DryRun = false);
+        var (kernel, guard, fake) = Build(o => { o.Trading.DryRun = false; o.Trading.RequireConfirmation = true; });
         string text;
         using (TradeGuard.BeginScope(TradeSource.Chat, "tg:1"))
             text = (await Place(kernel)).ToString();
@@ -90,7 +90,7 @@ public class TradeGuardTests
     [Fact]
     public async Task Live_Chat_Cancel_DropsOrder()
     {
-        var (kernel, guard, fake) = Build(o => o.Trading.DryRun = false);
+        var (kernel, guard, fake) = Build(o => { o.Trading.DryRun = false; o.Trading.RequireConfirmation = true; });
         using (TradeGuard.BeginScope(TradeSource.Chat, "tg:1"))
             await Place(kernel);
         Assert.Equal(1, guard.Cancel("tg:1", null));
@@ -130,5 +130,16 @@ public class TradeGuardTests
             Assert.StartsWith("BLOCKED", text);
         }
         Assert.Equal(0, fake.Orders);
+    }
+
+    [Fact]
+    public async Task Live_Chat_DefaultNoConfirm_SendsDirectly()
+    {
+        var (kernel, _, fake) = Build(o => o.Trading.DryRun = false);
+        string text;
+        using (TradeGuard.BeginScope(TradeSource.Chat, "tg:1"))
+            text = (await Place(kernel)).ToString();
+        Assert.Contains("order-accepted", text);
+        Assert.Equal(1, fake.Orders);
     }
 }

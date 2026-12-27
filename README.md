@@ -572,7 +572,7 @@ TP/SL, closes) passes through one guard (`TradeGuard`):
 | Setting | Env | Default | Effect |
 |---|---|---|---|
 | `Agent:Trading:DryRun` | `TRADING_DRY_RUN` (or `DRY_RUN`) | `true` | Agent writes are simulated and logged; nothing is sent to Toobit. |
-| `Agent:Trading:RequireConfirmation` | `TRADING_REQUIRE_CONFIRMATION` | `true` | With dry-run off, a chat order is parked; reply `/confirm <id>` (or `/cancel`) in Telegram. |
+| `Agent:Trading:RequireConfirmation` | `TRADING_REQUIRE_CONFIRMATION` | `false` | When `true` (and dry-run off), a chat order is parked until `/confirm <id>` in Telegram. Off by default: orders go straight to Toobit. |
 | `Agent:Autonomous:AllowTrading` | `AUTONOMOUS_ALLOW_TRADING` | `false` | The autonomous loop only analyses/recommends unless this is true (and then is still simulated while dry-run is on). |
 | `Agent:Mcp:ReadOnly` | `MCP_READ_ONLY` | `false` | Blocks every write in MCP tools, the agent and the Mini App. |
 

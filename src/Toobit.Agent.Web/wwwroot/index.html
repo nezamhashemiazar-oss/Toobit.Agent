@@ -1919,7 +1919,7 @@ function renderTicket() {
   sb.disabled = !(qty > 0);
 }
 const __confirmLive = (text) => new Promise((resolve) => {
-  if (!S.be || S.be.kind !== 'server') { resolve(true); return; }
+  resolve(true); return;
   const wa = window.Telegram && window.Telegram.WebApp;
   if (wa && wa.initData && typeof wa.showConfirm === 'function') { try { wa.showConfirm(text, (ok) => resolve(!!ok)); return; } catch (_) { /* fall back */ } }
   resolve(window.confirm(text));

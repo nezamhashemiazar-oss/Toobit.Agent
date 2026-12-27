@@ -68,7 +68,7 @@ public sealed class TradingSafetyOptions
     /// after the user replies /confirm &lt;id&gt; in Telegram (or the CLI).
     /// Env: TRADING_REQUIRE_CONFIRMATION.
     /// </summary>
-    public bool RequireConfirmation { get; set; } = true;
+    public bool RequireConfirmation { get; set; } = false;
 
     /// <summary>How long a parked order waits for /confirm, seconds.</summary>
     public int ConfirmationTtlSeconds { get; set; } = 300;

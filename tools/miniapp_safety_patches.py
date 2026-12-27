@@ -18,7 +18,7 @@ ENGINE_PATCHES = [
 TERMINAL_PATCHES = [
     (
         "$('tkSubmit').onclick = async () => {\n  const msg = $('tkMsg'), num = (id) => (+$(id).value > 0 ? +$(id).value : 0), tick = inst().tick, px = (id) => snap(num(id), tick);\n  try {\n",
-        "const __confirmLive = (text) => new Promise((resolve) => {\n  if (!S.be || S.be.kind !== 'server') { resolve(true); return; }\n  const wa = window.Telegram && window.Telegram.WebApp;\n  if (wa && wa.initData && typeof wa.showConfirm === 'function') { try { wa.showConfirm(text, (ok) => resolve(!!ok)); return; } catch (_) { /* fall back */ } }\n  resolve(window.confirm(text));\n});\n"
+        "const __confirmLive = (text) => new Promise((resolve) => {\n  resolve(true); return;\n  const wa = window.Telegram && window.Telegram.WebApp;\n  if (wa && wa.initData && typeof wa.showConfirm === 'function') { try { wa.showConfirm(text, (ok) => resolve(!!ok)); return; } catch (_) { /* fall back */ } }\n  resolve(window.confirm(text));\n});\n"
         "$('tkSubmit').onclick = async () => {\n  const msg = $('tkMsg'), num = (id) => (+$(id).value > 0 ? +$(id).value : 0), tick = inst().tick, px = (id) => snap(num(id), tick);\n"
         "  if (!(await __confirmLive(`LIVE order on Toobit: ${S.side} ${fq(num('tkQty'))} ${inst().symbol} ${S.kind}${num('tkLimit') ? ' @ ' + num('tkLimit') : ''}${num('tkSl') ? ' SL ' + num('tkSl') : ''}${num('tkTp') ? ' TP ' + num('tkTp') : ''}. Send it?`))) { msg.className = 'msg'; return; }\n  try {\n",
         "confirm live order",
