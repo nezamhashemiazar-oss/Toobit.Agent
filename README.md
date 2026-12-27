@@ -8,7 +8,7 @@ This repository follows the documented Toobit surfaces rather than hand-written 
 - [`toobit-docs/agent-skills`](https://github.com/toobit-docs/agent-skills) for the embedded agent skills under `skills/`.
 - [`api-docs.toobit.com/agent/mcp-server.html`](https://api-docs.toobit.com/agent/mcp-server.html) for the official MCP tool names and symbol conventions.
 
-> **Current status:** this is a **C# / .NET 10** app (Telegram bot + autonomous
+> **Current status:** this is a **C# / .NET 11** app (Telegram bot + autonomous
 > agent + MCP tools) **with the live Telegram Mini App built in**: a Kestrel
 > web host serves the vendored OpenTick chart (MIT) with live Toobit data
 > (candles, depth, quotes over SSE), all 8 indicators, real spot/USDT-M
@@ -75,7 +75,7 @@ AI client (Claude / Cursor / any MCP client)
 
 ## Requirements
 
-- **.NET 10 SDK** (the projects target `net10.0`)
+- **.NET 11 SDK** (the projects target `net11.0`)
 - **System libraries** the .NET runtime links against: glibc, ICU (`libicu`),
   C++ runtime (`libstdc++` / `gcc-libs`), zlib, OpenSSL, Kerberos (`krb5-libs`,
   RHEL-family only), CA certificates — installed in Step 1 below
@@ -116,28 +116,28 @@ sudo pacman -Syu --needed ca-certificates curl git tar icu gcc-libs zlib openssl
 
 Drop `sudo` when running as root (most containers and proot-distro sessions).
 
-### Step 2 — Install the .NET 10 SDK
+### Step 2 — Install the .NET 11 SDK
 
 Pick **one** option.
 
-**Option A — distro package** (where your repos carry .NET 10):
+**Option A — distro package** (where your repos carry .NET 11):
 
 ```bash
 # Debian/Ubuntu (newer releases; needs the universe repo on Ubuntu)
-sudo apt install -y dotnet-sdk-10.0
+sudo apt install -y dotnet-sdk-11.0
 # Fedora
-sudo dnf install -y dotnet-sdk-10.0
+sudo dnf install -y dotnet-sdk-11.0
 # Arch
 sudo pacman -S dotnet-sdk
 ```
 
-If your package manager cannot find a 10.0 SDK (common on RHEL-family and older
+If your package manager cannot find an 11.0 SDK (common on RHEL-family and older
 Debian/Ubuntu), use Option B — it works on every glibc distro:
 
 **Option B — official install script** (per-user install, no root needed):
 
 ```bash
-curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh && bash /tmp/dotnet-install.sh --channel 10.0 --install-dir "$HOME/.dotnet"
+curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh && bash /tmp/dotnet-install.sh --channel 11.0 --install-dir "$HOME/.dotnet"
 ```
 
 ```
@@ -170,7 +170,7 @@ export PATH="$HOME/.dotnet:$PATH" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_CLI_HOME=
 ```
 
 The host reads `appsettings.json` from its **output directory**
-(`src/Toobit.Agent.Host/bin/Release/net10.0/`), and `dotnet build` copies it
+(`src/Toobit.Agent.Host/bin/Release/net11.0/`), and `dotnet build` copies it
 there — rebuild after editing `src/Toobit.Agent.Host/appsettings.json`, or
 prefer environment variables (Step 4) so no rebuild is needed.
 
@@ -245,7 +245,7 @@ Telegram bot + autonomous loop + MCP stdio all run in the default host:
 
 ```bash
 # After the Release build in Step 3:
-export PATH="$HOME/.dotnet:$PATH" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_CLI_HOME="$HOME" && dotnet src/Toobit.Agent.Host/bin/Release/net10.0/Toobit.Agent.Host.dll
+export PATH="$HOME/.dotnet:$PATH" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_CLI_HOME="$HOME" && dotnet src/Toobit.Agent.Host/bin/Release/net11.0/Toobit.Agent.Host.dll
 
 # …or build-and-run in one step:
 export PATH="$HOME/.dotnet:$PATH" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_CLI_HOME="$HOME" && dotnet run --project src/Toobit.Agent.Host -c Release
@@ -404,7 +404,7 @@ Then, in either distro (it works there because they have glibc), install the
 SDK with the official install script, clone the repo, and build:
 
 ```bash
-curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh && bash /tmp/dotnet-install.sh --channel 10.0 --install-dir "$HOME/.dotnet"
+curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh && bash /tmp/dotnet-install.sh --channel 11.0 --install-dir "$HOME/.dotnet"
 
 git clone https://github.com/qezawat-a/Toobit.Agent.git ~/Toobit.Agent
 cd ~/Toobit.Agent
@@ -493,7 +493,7 @@ export Agent__Telegram__AllowedUserIds=123456789
 Start the bot (the default host also starts the autonomous loop and MCP stdio):
 
 ```bash
-export PATH="$HOME/.dotnet:$PATH" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_CLI_HOME="$HOME" && dotnet src/Toobit.Agent.Host/bin/Release/net10.0/Toobit.Agent.Host.dll
+export PATH="$HOME/.dotnet:$PATH" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_CLI_HOME="$HOME" && dotnet src/Toobit.Agent.Host/bin/Release/net11.0/Toobit.Agent.Host.dll
 ```
 
 Prefer the classic names in container dashboards (Railway, Enzo, and similar
@@ -631,7 +631,7 @@ Toobit.Agent/
 ├── tools/build_miniapp.py        # Rebuild wwwroot/index.html from an OpenTick checkout
 ├── skills/                       # Official Toobit agent skills
 ├── .claude/skills/toobit-net/    # Official Toobit.Net C# skill
-├── Dockerfile                    # Multi-stage .NET 10 image (no secrets baked in)
+├── Dockerfile                    # Multi-stage .NET 11 image (no secrets baked in)
 ├── docker-compose.yml            # Server deploy: env_file + named volume toobit-data
 ├── .env.docker.example           # Env template — copy to untracked .env on the server
 └── Toobit.Agent.sln
