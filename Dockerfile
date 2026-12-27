@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # Build stage: restore first so source-only changes reuse the NuGet layer.
-FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 COPY Toobit.Agent.sln ./
 COPY src/Toobit.Agent.Core/Toobit.Agent.Core.csproj src/Toobit.Agent.Core/
@@ -17,7 +17,7 @@ RUN dotnet publish src/Toobit.Agent.Host/Toobit.Agent.Host.csproj \
     -c Release --no-restore -o /app/publish /p:UseAppHost=false
 
 # Runtime stage
-FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
 ENV HOME=/root \
     DOTNET_CLI_TELEMETRY_OPTOUT=1 \
