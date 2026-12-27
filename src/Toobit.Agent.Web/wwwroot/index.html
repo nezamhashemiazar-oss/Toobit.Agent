@@ -17,7 +17,7 @@ window.__toobitAuth = (async () => { try { const wa = window.Telegram && window.
 :root{--bg:#0c0e13;--panel:#12151c;--panel2:#171b24;--border:#222836;--text:#d7dce5;--muted:#7d8698;--dim:#4b5366;--up:#16c784;--down:#ea3943;--accent:#16c784;--blue:#3b82f6;--orange:#f59e0b;--purple:#a78bfa;--grid:#161a22;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%}
-body{background:var(--bg);color:var(--text);font:12px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;display:grid;grid-template-rows:42px minmax(0,1fr) clamp(120px,28vh,230px);height:100dvh}
+body{background:var(--bg);color:var(--text);font:12px/1.4 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:42px minmax(0,1fr) clamp(120px,28vh,230px);height:100dvh}
 button,input,select{font:inherit;color:inherit}
 button{background:none;border:0;cursor:pointer}
 .mono{font-family:var(--mono)}
@@ -159,12 +159,23 @@ footer{background:var(--panel);border-top:1px solid var(--border);display:flex;f
 .gh:hover{color:#fff}
 .gh svg{width:17px;height:17px;fill:currentColor}
 @media (max-width:900px){
-  body{grid-template-rows:42px minmax(0,1fr) auto}
+  body{grid-template-rows:auto minmax(0,1fr) auto}
+  header{flex-wrap:wrap;gap:4px 6px;padding:4px 6px;overflow:visible}
+  header button:focus{outline:none}
+  header .brand,header .follow,header .gh,header .eq,header .sep,header .spacer,#hdrBid,#hdrAsk{display:none}
+  header #mode{margin-left:auto;font-size:9px;padding:2px 5px}
+  header #tfs button,header .hbtn{padding:4px 4px;font-size:11px}
+  main,footer{min-width:0}
   main{grid-template-columns:40px minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}
   .side{grid-column:1/-1;border-left:0;border-top:1px solid var(--border);max-height:46dvh}
   .rail button{width:30px}
-  footer{max-height:34dvh}
-  .acct{display:none}
+  .ticket{gap:9px;padding:10px}
+  #tkSubmit{position:sticky;bottom:0;z-index:2;box-shadow:0 -6px 12px var(--panel)}
+  footer{max-height:38dvh}
+  .ftop{flex-wrap:wrap}
+  .ftop .tabs{flex:1 0 100%}
+  .acct{flex:1 0 100%;margin-left:0;padding:3px 8px;gap:7px;overflow-x:auto;border-top:1px solid var(--border);font-size:10px}
+  .acct span:nth-child(3),.acct span:nth-child(5),.acct span:nth-child(6){display:none}
 }
 </style>
 </head>
@@ -1570,21 +1581,22 @@ function paintLegend(b, d, mono) {
   const hv = S.hover; let i = b.length - 1;
   if (hv && hv.x < plotW()) i = Math.max(0, Math.min(b.length - 1, Math.round(idxOf(hv.x))));
   const c = b[i], prev = b[i - 1] || c, ch = c.c - prev.c, chp = prev.c ? (ch / prev.c) * 100 : 0, col = ch >= 0 ? '#16c784' : '#ea3943';
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 0, plotW() - 4, 54); ctx.clip();
   ctx.font = '600 12px system-ui'; ctx.textBaseline = 'top'; let x = 10; const y = 8;
-  const put = (t, color, font) => { if (font) ctx.font = font; ctx.fillStyle = color; ctx.fillText(t, x, y); x += ctx.measureText(t).width + 8; };
+  const put = (t, color, font) => { if (font) ctx.font = font; ctx.fillStyle = color; const w = ctx.measureText(t).width; if (x + w <= plotW() - 8) ctx.fillText(t, x, y); x += w + 8; };
   put(`${inst().symbol} · ${S.tf} · OpenTick`, '#d7dce5');
   ctx.font = '11.5px ' + mono;
   for (const [k, v] of [['O', c.o], ['H', c.h], ['L', c.l], ['C', c.c]]) { put(k, '#7d8698'); x -= 5; put(fp(v, d), col); }
   put(`${ch >= 0 ? '+' : ''}${fp(ch, d)} (${chp >= 0 ? '+' : ''}${chp.toFixed(2)}%)`, col);
   if (S.ind.vol.on) { put('Vol', '#7d8698'); x -= 5; put(fq(+c.v.toFixed(2)), '#d7dce5'); }
   let ly = y + 18;
-  const legend = (label, color, val) => { ctx.fillStyle = color; ctx.font = '11px ' + mono; ctx.fillText(`${label}  ${val == null ? '—' : fp(val, d)}`, 10, ly); ly += 15; };
+  const legend = (label, color, val) => { ctx.fillStyle = color; ctx.font = '11px ' + mono; const t = `${label}  ${val == null ? '—' : fp(val, d)}`; if (10 + ctx.measureText(t).width <= plotW() - 8) ctx.fillText(t, 10, ly); ly += 15; };
   if (S.ind.sma.on) legend(`SMA ${S.ind.sma.p}`, S.ind.sma.color, S.maps.sma.get(c.t));
   if (S.ind.ema.on) legend(`EMA ${S.ind.ema.p}`, S.ind.ema.color, S.maps.ema.get(c.t));
   if (S.ind.bb.on) legend(`BB ${S.ind.bb.p} ${S.ind.bb.k}`, S.ind.bb.color, S.maps.bbMiddle.get(c.t));
   if (S.ind.vwap.on) legend('VWAP', S.ind.vwap.color, S.maps.vwap.get(c.t));
   if (S.replay.state !== 'off') { ctx.fillStyle = '#3b82f6'; ctx.font = '600 11px system-ui'; ctx.fillText(`REPLAY · ${S.replay.state.toUpperCase()}`, 10, ly); }
-  ctx.textBaseline = 'middle';
+  ctx.restore(); ctx.textBaseline = 'middle';
 }
 function paintSub(p, lo, hi, mono) {
   const b = bars();
