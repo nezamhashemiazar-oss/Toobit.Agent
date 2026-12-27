@@ -197,7 +197,7 @@ export Agent__Toobit__ApiSecret=...
 
 # Background autonomous loop (optional):
 export Agent__Autonomous__Enabled=true
-export Agent__Autonomous__IntervalSeconds=30         # cycle interval (default 30)
+export Agent__Autonomous__IntervalSeconds=300        # cycle interval (default 120, min 60)
 export Agent__Autonomous__WatchSymbols="BTC-SWAP-USDT,ETH-SWAP-USDT"
 # export Agent__Autonomous__SystemPrompt="..."        # strategy prompt (default in appsettings.json)
 
@@ -220,7 +220,7 @@ export Agent__Web__Enabled=true                      # default true
 export Agent__Web__PublicUrl=https://your-domain     # public HTTPS URL (/chart button)
 # export Agent__Web__Port=8080                       # bind port (panel $PORT overrides)
 # export Agent__Web__TradingEnabled=true             # false = UI orders blocked (kill-switch)
-# export Agent__Web__RequireTelegramAuth=true        # unset = auto (on with token+allow-list)
+# export Agent__Web__RequireTelegramAuth=true        # unset = on whenever a bot token is set
 # Classic equivalents also accepted: WEB_ENABLED, WEB_PORT, WEB_PUBLIC_URL,
 # WEB_TRADING_ENABLED, WEB_REQUIRE_TELEGRAM_AUTH, WEB_DATA_DIR
 ```
@@ -489,8 +489,9 @@ Create a bot with @BotFather and set its token:
 
 ```bash
 export Agent__Telegram__BotToken=123456:ABC...
-# Optional allow-list (comma-separated Telegram user IDs). If empty, the first
-# person who messages the bot becomes its permanent owner.
+# Allow-list (comma-separated Telegram user IDs) - required. With it empty the
+# bot refuses everyone and replies with the sender's id. The old "first user
+# becomes owner" mode needs TELEGRAM_ALLOW_FIRST_USER_OWNER=true.
 export Agent__Telegram__AllowedUserIds=123456789
 ```
 
@@ -560,6 +561,35 @@ For production, publish first and point the client at the built DLL instead of `
 
 Set `Agent:Mcp:ReadOnly` to `true` (or `Agent__Mcp__ReadOnly=true`) to disable every write tool: spot/futures order placement, cancellation, leverage, margin, withdrawals and transfers. Public market tools and account queries remain available.
 
+## Order safety and LLM resilience
+
+Everything the LLM can do on the exchange (orders, cancels, leverage, margin,
+TP/SL, closes) passes through one guard (`TradeGuard`):
+
+| Setting | Env | Default | Effect |
+|---|---|---|---|
+| `Agent:Trading:DryRun` | `TRADING_DRY_RUN` (or `DRY_RUN`) | `true` | Agent writes are simulated and logged; nothing is sent to Toobit. |
+| `Agent:Trading:RequireConfirmation` | `TRADING_REQUIRE_CONFIRMATION` | `true` | With dry-run off, a chat order is parked; reply `/confirm <id>` (or `/cancel`) in Telegram. |
+| `Agent:Autonomous:AllowTrading` | `AUTONOMOUS_ALLOW_TRADING` | `false` | The autonomous loop only analyses/recommends unless this is true (and then is still simulated while dry-run is on). |
+| `Agent:Mcp:ReadOnly` | `MCP_READ_ONLY` | `false` | Blocks every write in MCP tools, the agent and the Mini App. |
+
+Mini App orders are explicit button presses; in live mode the page asks for
+confirmation before sending an order or closing a position. They are governed
+by `WEB_TRADING_ENABLED` and require Telegram auth (on whenever a bot token is set).
+
+The autonomous loop runs every `AUTONOMOUS_INTERVAL_SECONDS` (default 120,
+never below `AUTONOMOUS_MIN_INTERVAL_SECONDS`, default 60). LLM failures are
+logged as one line with the HTTP status and the provider's message:
+429/5xx back off exponentially (honouring `Retry-After`, up to 30 min);
+401/402/403/404 (bad key, no credit, unknown model) pause the loop for an hour
+with a fix hint; a provider that rejects tool definitions makes the loop
+continue without tools (set `LLM_ENABLE_TOOL_CALLS=false` to make it permanent).
+`LLM_MAX_TOOL_ROUNDS` (default 6) caps model round-trips per request.
+Named providers (`openrouter`, `groq`, `deepseek`, `gemini`, `anthropic`,
+`mistral`, `together`, `xai`) fill `LLM_ENDPOINT` automatically; a trailing
+`/chat/completions` in `LLM_ENDPOINT` is stripped. A missing/invalid LLM
+config no longer crashes the host: it is logged and chat replies explain it.
+
 ## Configuration
 
 All settings are under the `Agent` section in `src/Toobit.Agent.Host/appsettings.json`.
@@ -575,7 +605,7 @@ All settings are under the `Agent` section in `src/Toobit.Agent.Host/appsettings
 | `Llm` | `Temperature` | Sampling temperature (default `0.2`) |
 | `Llm` | `MaxTokens` | Max response tokens (default `4096`) |
 | `Autonomous` | `Enabled` | Enable the background decision loop |
-| `Autonomous` | `IntervalSeconds` | Seconds between decision cycles (default `30`) |
+| `Autonomous` | `IntervalSeconds` | Seconds between decision cycles (default `120`, floor `MinIntervalSeconds`=60) |
 | `Autonomous` | `WatchSymbols` | Spot or USDT-M futures symbols to monitor |
 | `Autonomous` | `SystemPrompt` | Strategy instructions |
 | `Mcp` | `Enabled` | Enable the MCP stdio server |
@@ -583,7 +613,7 @@ All settings are under the `Agent` section in `src/Toobit.Agent.Host/appsettings
 | `Mcp` | `ServerName` / `ServerVersion` | Name/version reported to MCP clients |
 | `Chat` | `MaxHistoryMessages` | Previous messages kept per conversation (default 20) |
 | `Telegram` | `Enabled` / `BotToken` | Enable the Telegram bot and set the @BotFather token |
-| `Telegram` | `AllowedUserIds` | Comma-separated allowed Telegram user IDs (empty = first user becomes owner) |
+| `Telegram` | `AllowedUserIds` | Comma-separated allowed Telegram user IDs (required; empty = nobody, unless `AllowFirstUserAsOwner=true`) |
 | `Telegram` | `ApiUrl` / `Proxy` | Optional Bot API mirror / HTTP(S) proxy |
 | `Telegram` | `PollTimeoutSeconds` | Long-polling timeout, 0-50 (default 30) |
 | `Web` | `Enabled` / `Port` | Mini App web host on/off and bind port (default 8080; panel `$PORT` wins) |
