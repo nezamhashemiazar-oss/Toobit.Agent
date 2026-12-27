@@ -193,7 +193,7 @@ logger.LogInformation(
 logger.LogInformation(
     "Mini App Web: {WebEnabled} (port {Port}, public URL: {PublicUrl})",
     agentOptions.Web.Enabled && !cliMode,
-    agentOptions.Web.Port,
+    int.TryParse(Environment.GetEnvironmentVariable("PORT"), out var envPort) && envPort > 0 ? envPort : agentOptions.Web.Port,
     string.IsNullOrWhiteSpace(agentOptions.Web.PublicUrl) ? "(not set)" : agentOptions.Web.PublicUrl);
 
 await host.RunAsync();

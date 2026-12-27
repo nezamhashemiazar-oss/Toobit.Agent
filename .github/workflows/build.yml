@@ -23,3 +23,5 @@ jobs:
         run: dotnet restore Toobit.Agent.sln
       - name: Build
         run: dotnet build Toobit.Agent.sln --no-restore -v minimal
+      - name: Test
+        run: dotnet test Toobit.Agent.sln --no-build -v minimal

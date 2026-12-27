@@ -73,6 +73,8 @@ public sealed class MiniAppHostedService : BackgroundService
         builder.Logging.ClearProviders();
         builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);
         builder.Logging.SetMinimumLevel(LogLevel.Information);
+        // Per-request ASP.NET logs (5 lines per API call) flooded the deploy logs.
+        builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
 
         builder.Services.AddSingleton(_exchange);
         builder.Services.AddSingleton(_options);

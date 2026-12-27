@@ -17,6 +17,8 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{827E0CD3-B72
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Toobit.Agent.Web", "src\Toobit.Agent.Web\Toobit.Agent.Web.csproj", "{C8863DB6-28D7-4D9B-A250-8B4645DDD907}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Toobit.Agent.Tests", "tests\Toobit.Agent.Tests\Toobit.Agent.Tests.csproj", "{3FEAA9BB-D36F-47CE-B02B-DC7E1A0719B8}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -99,6 +101,18 @@ Global
 		{C8863DB6-28D7-4D9B-A250-8B4645DDD907}.Release|x64.Build.0 = Release|Any CPU
 		{C8863DB6-28D7-4D9B-A250-8B4645DDD907}.Release|x86.ActiveCfg = Release|Any CPU
 		{C8863DB6-28D7-4D9B-A250-8B4645DDD907}.Release|x86.Build.0 = Release|Any CPU
+		{3FEAA9BB-D36F-47CE-B02B-DC7E1A0719B8}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{3FEAA9BB-D36F-47CE-B02B-DC7E1A0719B8}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{3FEAA9BB-D36F-47CE-B02B-DC7E1A0719B8}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{3FEAA9BB-D36F-47CE-B02B-DC7E1A0719B8}.Debug|x64.Build.0 = Debug|Any CPU
+		{3FEAA9BB-D36F-47CE-B02B-DC7E1A0719B8}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{3FEAA9BB-D36F-47CE-B02B-DC7E1A0719B8}.Debug|x86.Build.0 = Debug|Any CPU
+		{3FEAA9BB-D36F-47CE-B02B-DC7E1A0719B8}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{3FEAA9BB-D36F-47CE-B02B-DC7E1A0719B8}.Release|Any CPU.Build.0 = Release|Any CPU
+		{3FEAA9BB-D36F-47CE-B02B-DC7E1A0719B8}.Release|x64.ActiveCfg = Release|Any CPU
+		{3FEAA9BB-D36F-47CE-B02B-DC7E1A0719B8}.Release|x64.Build.0 = Release|Any CPU
+		{3FEAA9BB-D36F-47CE-B02B-DC7E1A0719B8}.Release|x86.ActiveCfg = Release|Any CPU
+		{3FEAA9BB-D36F-47CE-B02B-DC7E1A0719B8}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

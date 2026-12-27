@@ -10,7 +10,9 @@ COPY src/Toobit.Agent.Mcp/Toobit.Agent.Mcp.csproj src/Toobit.Agent.Mcp/
 COPY src/Toobit.Agent.Brain/Toobit.Agent.Brain.csproj src/Toobit.Agent.Brain/
 COPY src/Toobit.Agent.Host/Toobit.Agent.Host.csproj src/Toobit.Agent.Host/
 COPY src/Toobit.Agent.Web/Toobit.Agent.Web.csproj src/Toobit.Agent.Web/
-RUN dotnet restore Toobit.Agent.sln
+# Restore only what the published host needs (the solution also contains the
+# test project, whose csproj is not copied into this stage).
+RUN dotnet restore src/Toobit.Agent.Host/Toobit.Agent.Host.csproj
 
 COPY . .
 RUN dotnet publish src/Toobit.Agent.Host/Toobit.Agent.Host.csproj \
