@@ -47,6 +47,30 @@ void MapLegacy(string envName, string configKey)
     if (!string.IsNullOrWhiteSpace(value))
         legacyOverrides[configKey] = value;
 }
+// True when running inside a container (Docker/Podman/Railway/Altare).
+// Used to keep the MCP stdio transport off in containers: with no MCP
+// client attached, stdin is at EOF and the transport's completion shuts
+// the whole host down seconds after startup (observed on Railway).
+bool IsRunningInContainer()
+{
+    if (string.Equals(Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER"), "true", StringComparison.OrdinalIgnoreCase))
+        return true;
+    if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("RAILWAY_ENVIRONMENT")) ||
+        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("RAILWAY_PROJECT_ID")))
+        return true;
+    if (File.Exists("/.dockerenv") || File.Exists("/run/.containerenv"))
+        return true;
+    try
+    {
+        var cgroup = File.ReadAllText("/proc/1/cgroup");
+        return cgroup.Contains("docker") || cgroup.Contains("kubepods") ||
+               cgroup.Contains("containerd") || cgroup.Contains("libpod");
+    }
+    catch
+    {
+        return false;
+    }
+}
 MapLegacy("TOOBIT_API_KEY", "Agent:Toobit:ApiKey");
 MapLegacy("TOOBIT_API_SECRET", "Agent:Toobit:ApiSecret");
 MapLegacy("TOOBIT_BASE_URL", "Agent:Toobit:BaseUrl");
@@ -110,7 +134,15 @@ var agentOptions = builder.Configuration.GetSection(AgentOptions.SectionName).Ge
 // registered regardless so the agent/MCP chart tools work in every mode.
 builder.Services.AddToobitWeb(registerHostedService: !cliMode && agentOptions.Web.Enabled);
 
-if (!cliMode && agentOptions.Mcp.Enabled)
+// In a container there is no MCP client on stdin: the stdio transport sees
+// EOF and its completion stops the host right after startup. Skip it there
+// unless MCP was explicitly enabled through the environment.
+var mcpExplicitlyEnabled =
+    HasExplicitAgentEnv("Agent:Mcp:Enabled") ||
+    !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("MCP_ENABLED"));
+var runMcpStdio = !cliMode && agentOptions.Mcp.Enabled &&
+                  (!IsRunningInContainer() || mcpExplicitlyEnabled);
+if (runMcpStdio)
 {
     builder.Services.AddToobitMcpTools();
     builder.Services
@@ -129,7 +161,14 @@ if (cliMode)
 
 var logger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Toobit.Agent");
 logger.LogInformation("Toobit.Agent starting...");
-logger.LogInformation("MCP Server: {McpEnabled}", agentOptions.Mcp.Enabled);
+if (agentOptions.Mcp.Enabled && !runMcpStdio)
+{
+    logger.LogWarning(
+        "MCP stdio transport disabled because this process is running in a container " +
+        "(stdin EOF would shut the host down right after startup). " +
+        "Set MCP_ENABLED=true explicitly to force it.");
+}
+logger.LogInformation("MCP Server: {McpEnabled}", runMcpStdio);
 logger.LogInformation("Autonomous Agent: {AutoEnabled}", agentOptions.Autonomous.Enabled);
 logger.LogInformation(
     "Telegram Bot: {TelegramEnabled}",

@@ -345,6 +345,10 @@ sites. Do not pick either. Deploy this repo instead:
    - **HTTPS is mandatory** for Telegram Mini Apps: `WEB_PUBLIC_URL` must be
      a public `https://` URL reaching this container's port, or the `/chart`
      button will not open inside Telegram.
+   - **MCP stdio auto-disables in containers** (Docker/Podman/Railway/Altare):
+     with no MCP client attached, stdin EOF would otherwise shut the whole
+     host down seconds after startup. Set `MCP_ENABLED=true` explicitly only
+     if you really attach a stdio client to the container.
    - **Persistent data** lives under `/root/.toobit-agent` (owner file, chat
      history, memory, audit log). Attach a persistent volume/disk to that
      path on the panel, otherwise a redeploy starts with empty memory/history
