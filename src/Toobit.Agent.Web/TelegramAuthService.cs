@@ -26,10 +26,15 @@ public sealed class TelegramAuthService
         _options = options.Value;
     }
 
+    /// <summary>
+    /// Auth is required whenever a bot token is configured (explicit
+    /// Agent:Web:RequireTelegramAuth wins). Previously it was only on when an
+    /// allow-list was ALSO set, so the default first-user-owner setup exposed
+    /// the live trading API to anyone who found the public URL.
+    /// </summary>
     public bool RequireAuth =>
         _options.Web.RequireTelegramAuth ??
-        (!string.IsNullOrWhiteSpace(_options.Telegram.BotToken) &&
-         !string.IsNullOrWhiteSpace(_options.Telegram.AllowedUserIds));
+        !string.IsNullOrWhiteSpace(_options.Telegram.BotToken);
 
     public bool TryValidateInitData(string? initData, out long userId, out string? firstName, out string? error)
     {
@@ -72,7 +77,16 @@ public sealed class TelegramAuthService
         byte[] expected;
         using (var hmac = new HMACSHA256(secret))
             expected = hmac.ComputeHash(Encoding.UTF8.GetBytes(checkString));
-        var provided = Convert.FromHexString(hash);
+        byte[] provided;
+        try
+        {
+            provided = Convert.FromHexString(hash);
+        }
+        catch (FormatException)
+        {
+            error = "initData hash is malformed";
+            return false;
+        }
         if (provided.Length != expected.Length || !CryptographicOperations.FixedTimeEquals(provided, expected))
         {
             error = "initData signature mismatch";
@@ -108,25 +122,54 @@ public sealed class TelegramAuthService
             return false;
         }
 
-        var allowed = _options.Telegram.AllowedUserIds;
-        if (!string.IsNullOrWhiteSpace(allowed))
+        var ids = AllowedIds();
+        if (ids.Count == 0)
         {
-            var ids = allowed.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries)
-                .Select(s => long.TryParse(s.Trim(), out var v) ? (long?)v : null)
-                .Where(v => v.HasValue)
-                .Select(v => v!.Value)
-                .ToHashSet();
-            if (ids.Count > 0 && !ids.Contains(userId))
-            {
-                error = "This Telegram user is not allow-listed";
-                return false;
-            }
+            error = $"No Telegram users are allowed on this server yet. Set TELEGRAM_ALLOWED_USER_IDS={userId} and redeploy.";
+            return false;
+        }
+        if (!ids.Contains(userId))
+        {
+            error = "This Telegram user is not allow-listed";
+            return false;
         }
         return true;
     }
 
+    /// <summary>
+    /// Allow-list from config, else the bot owner recorded by the Telegram
+    /// bot (legacy first-user-owner mode).
+    /// </summary>
+    private HashSet<long> AllowedIds()
+    {
+        var ids = (_options.Telegram.AllowedUserIds ?? string.Empty)
+            .Split(new[] { ',', ';', ' ', '\n', '\r', '\t' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(s => long.TryParse(s.Trim(), out var v) ? (long?)v : null)
+            .Where(v => v.HasValue)
+            .Select(v => v!.Value)
+            .ToHashSet();
+        if (ids.Count == 0 && _options.Telegram.AllowFirstUserAsOwner)
+        {
+            try
+            {
+                var ownerFile = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".toobit-agent", "telegram-owner.txt");
+                if (File.Exists(ownerFile) && long.TryParse(File.ReadAllText(ownerFile).Trim(), out var owner))
+                    ids.Add(owner);
+            }
+            catch (IOException)
+            {
+                // no owner yet
+            }
+        }
+        return ids;
+    }
+
     public string IssueToken(long userId)
     {
+        var now = DateTimeOffset.UtcNow;
+        foreach (var expired in _sessions.Where(kv => kv.Value.Expires < now).Select(kv => kv.Key).ToList())
+            _sessions.TryRemove(expired, out _);
         var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
             .Replace('+', '-').Replace('/', '_').TrimEnd('=');
         _sessions[token] = (userId, DateTimeOffset.UtcNow.AddHours(12));

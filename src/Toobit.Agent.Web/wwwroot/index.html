@@ -1225,7 +1225,7 @@ footer{background:var(--panel);border-top:1px solid var(--border);display:flex;f
       const headers = { 'X-OpenTick': '1' };
       if (this.token) headers['X-OpenTick-Token'] = this.token;
       const res = await fetch(`${this.base}${path}${qs.toString() ? '?' + qs : ''}`, { method, headers });
-      const body = await res.json();
+      let body; try { body = await res.json(); } catch (_) { throw new EngineError(res.status === 401 ? 'Session expired: close and reopen the Mini App from Telegram' : `Server error (HTTP ${res.status})`); }
       if (!res.ok || body.ok === false) throw new EngineError(body.error || `HTTP ${res.status}`);
       return body;
     }
@@ -1918,8 +1918,15 @@ function renderTicket() {
   sb.textContent = `${buy ? 'Buy' : 'Sell'} ${fq(qty)} ${inst().symbol}${S.kind === 'MARKET' ? '' : ' · ' + S.kind.replace('_', ' ')}`;
   sb.disabled = !(qty > 0);
 }
+const __confirmLive = (text) => new Promise((resolve) => {
+  if (!S.be || S.be.kind !== 'server') { resolve(true); return; }
+  const wa = window.Telegram && window.Telegram.WebApp;
+  if (wa && wa.initData && typeof wa.showConfirm === 'function') { try { wa.showConfirm(text, (ok) => resolve(!!ok)); return; } catch (_) { /* fall back */ } }
+  resolve(window.confirm(text));
+});
 $('tkSubmit').onclick = async () => {
   const msg = $('tkMsg'), num = (id) => (+$(id).value > 0 ? +$(id).value : 0), tick = inst().tick, px = (id) => snap(num(id), tick);
+  if (!(await __confirmLive(`LIVE order on Toobit: ${S.side} ${fq(num('tkQty'))} ${inst().symbol} ${S.kind}${num('tkLimit') ? ' @ ' + num('tkLimit') : ''}${num('tkSl') ? ' SL ' + num('tkSl') : ''}${num('tkTp') ? ' TP ' + num('tkTp') : ''}. Send it?`))) { msg.className = 'msg'; return; }
   try {
     const r = await S.be.placeOrder({ symbol: S.symbol, side: S.side, kind: S.kind, qty: num('tkQty'), price: px('tkLimit'), stop: px('tkStop'), sl: px('tkSl'), tp: px('tkTp') });
     msg.className = 'msg ok'; msg.textContent = r.filled ? 'Order filled' : 'Order placed: waiting for price';
@@ -1983,8 +1990,8 @@ function renderAlerts() {
 document.querySelector('footer').addEventListener('click', async (e) => {
   const b = e.target.closest('button'); if (!b) return;
   try {
-    if (b.dataset.close) { const r = await S.be.closePosition(+b.dataset.close); toast('Position closed', `P&L ${fm(r.realizedPnl)} · fee ${fm(r.fee)}`); }
-    else if (b.dataset.half) { const r = await S.be.closePosition(+b.dataset.half, +b.dataset.q / 2); toast('Closed half', `P&L ${fm(r.realizedPnl)}`); }
+    if (b.dataset.close) { if (!(await __confirmLive('Close this position at MARKET on Toobit?'))) return; const r = await S.be.closePosition(+b.dataset.close); toast('Position closed', `P&L ${fm(r.realizedPnl)} · fee ${fm(r.fee)}`); }
+    else if (b.dataset.half) { if (!(await __confirmLive('Close HALF of this position at MARKET on Toobit?'))) return; const r = await S.be.closePosition(+b.dataset.half, +b.dataset.q / 2); toast('Closed half', `P&L ${fm(r.realizedPnl)}`); }
     else if (b.dataset.mod) {
       const id = b.dataset.mod, pos = (S.account.positions || []).find((x) => x.id === +id);
       const tick = pos ? (S.instruments.find((i) => i.id === pos.symbolId) || {}).tick : 0;

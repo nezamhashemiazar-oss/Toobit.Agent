@@ -86,6 +86,12 @@ src = patch(
     "sse account guard",
 )
 
+# --- safety patches (JSON guard, live-order confirmation) ---
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import miniapp_safety_patches as safety  # noqa: E402
+engine = safety.apply(engine, safety.ENGINE_PATCHES, patch)
+src = safety.apply(src, safety.TERMINAL_PATCHES, patch)
+
 marker = "<script>/*ENGINE*/</script>"
 assert src.count(marker) == 1, "terminal.src.html must contain the engine marker once"
 page = src.replace(marker, "<script>\n" + engine + "</script>")

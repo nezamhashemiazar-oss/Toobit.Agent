@@ -125,12 +125,26 @@ public static class MiniAppEndpoints
 
         static async Task<JsonElement> ReadBody(HttpContext ctx, CancellationToken ct)
         {
-            using var doc = await JsonDocument.ParseAsync(ctx.Request.Body, cancellationToken: ct);
-            return doc.RootElement.Clone();
+            try
+            {
+                using var doc = await JsonDocument.ParseAsync(ctx.Request.Body, cancellationToken: ct);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                    return doc.RootElement.Clone();
+            }
+            catch (JsonException)
+            {
+                // Malformed/empty body: fall through to an empty object so the
+                // endpoint answers with its normal validation error, not a 500.
+            }
+            using var empty = JsonDocument.Parse("{}");
+            return empty.RootElement.Clone();
         }
 
         string? TradingBlock()
         {
+            if (!auth.RequireAuth && options.Web.RequireTelegramAuth != false)
+                return "Trading from the Mini App needs Telegram auth: set TELEGRAM_BOT_TOKEN and TELEGRAM_ALLOWED_USER_IDS " +
+                       "(or WEB_REQUIRE_TELEGRAM_AUTH=false on a private, local-only deployment)";
             if (!options.Web.TradingEnabled)
                 return "Live trading is disabled on the server (Agent:Web:TradingEnabled=false)";
             if (options.Mcp.ReadOnly)
@@ -258,20 +272,32 @@ public static class MiniAppEndpoints
                     };
                 }).ToList();
 
+                // Fills: only for symbols that matter right now (open positions,
+                // open orders, the seed instruments). Looping over every
+                // registered contract (200+) on each refresh hammered the
+                // signed REST API and hit Toobit rate limits.
+                var fillSymbols = positions.Where(p => p.Position != 0).Select(p => p.Symbol)
+                    .Concat(openOrders.Select(o => o.Symbol))
+                    .Concat(ChartSymbolMap.Instruments.Take(4).Select(i => i.FuturesSymbol))
+                    .Where(s => !string.IsNullOrWhiteSpace(s))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Take(12)
+                    .ToList();
                 var fills = new List<object>();
-                foreach (var inst in ChartSymbolMap.Instruments)
+                foreach (var fillSymbol in fillSymbols)
                 {
                     try
                     {
-                        var trades = await exchange.GetFuturesUserTradesAsync(inst.FuturesSymbol, limit: 20, ct: ct);
+                        var trades = await exchange.GetFuturesUserTradesAsync(fillSymbol, limit: 20, ct: ct);
                         if (trades.Data is null) continue;
+                        var fillInst = ChartSymbolMap.Resolve(fillSymbol);
                         foreach (var t in trades.Data)
                         {
                             fills.Add(new
                             {
                                 id = t.Id,
                                 orderId = t.OrderId,
-                                symbolId = inst.Id,
+                                symbolId = fillInst?.Id ?? 0,
                                 side = (t.OrderSide?.ToString() ?? "").StartsWith("Buy", StringComparison.OrdinalIgnoreCase) ? "LONG" : "SHORT",
                                 qty = (double)t.Quantity,
                                 price = (double)t.Price,
@@ -580,7 +606,9 @@ public static class MiniAppEndpoints
             var qtyArg = BodyDecimal(body, "qty");
             var qty = qtyArg is > 0 ? qtyArg.Value : entry.Quantity;
             if (qty <= 0) return Fail("Parameter 'qty' must be greater than zero");
-            var closeSide = entry.Side == "LONG" ? FuturesOrderSide.BuyClose : FuturesOrderSide.SellClose;
+            // SELL_CLOSE closes a long, BUY_CLOSE closes a short (official Toobit
+            // semantics). This was inverted, so "Close" on a long sent BUY_CLOSE.
+            var closeSide = entry.Side == "LONG" ? FuturesOrderSide.SellClose : FuturesOrderSide.BuyClose;
             var result = await exchange.PlaceFuturesOrderAsync(
                 entry.Symbol, closeSide, FuturesNewOrderType.Limit, qty,
                 priceType: PriceType.Market, ct: ct);
@@ -879,20 +907,41 @@ public static class MiniAppEndpoints
             try
             {
                 await SendTickAsync(ct);
+                // Keep one pending read across iterations: starting a new
+                // ReadAsync each loop left the old one alive, and it silently
+                // swallowed the next drawing/view update.
+                Task<string>? readTask = null;
+                var nextTick = DateTimeOffset.UtcNow.AddSeconds(1);
                 while (!ct.IsCancellationRequested)
                 {
-                    var readTask = channel.Reader.ReadAsync(ct).AsTask();
-                    var delayTask = Task.Delay(TimeSpan.FromSeconds(1), ct);
-                    var done = await Task.WhenAny(readTask, delayTask);
+                    readTask ??= channel.Reader.ReadAsync(ct).AsTask();
+                    var wait = nextTick - DateTimeOffset.UtcNow;
+                    if (wait < TimeSpan.Zero) wait = TimeSpan.Zero;
+                    var done = await Task.WhenAny(readTask, Task.Delay(wait, ct));
                     if (done == readTask)
-                        await SendAsync(await readTask, ct);
+                    {
+                        var message = await readTask;
+                        readTask = null;
+                        await SendAsync(message, ct);
+                    }
                     else
+                    {
                         await SendTickAsync(ct);
+                        nextTick = DateTimeOffset.UtcNow.AddSeconds(1);
+                    }
                 }
             }
             catch (OperationCanceledException)
             {
                 // client disconnected
+            }
+            catch (ChannelClosedException)
+            {
+                // hub unsubscribed
+            }
+            catch (IOException)
+            {
+                // client went away mid-write
             }
         });
     }
