@@ -307,7 +307,10 @@ Troubleshooting:
 - `Telegram polling error` or timeout: set `TELEGRAM_PROXY` or a Bot API mirror
   in `TELEGRAM_API_URL`, then `docker compose restart`.
 - `LLM` errors: check `LLM_PROVIDER`, `LLM_ENDPOINT`, `LLM_MODEL`, `LLM_API_KEY`;
-  the autonomous/Telegram brain must be a tool-calling model.
+  the autonomous/Telegram brain must be a tool-calling model. `HTTP 402` /
+  `insufficient_quota` means the provider key ran out of credit: switch to a
+  funded key/model and restart (the autonomous loop pauses 15 min instead of
+  retrying every cycle). `HTTP 401/403` means the API key is rejected.
 - Bot says two copies are polling (HTTP 409): stop the old instance
   (`docker compose down` or another server/Termux copy) and keep only one.
 - Mini App shows a red error / candles never load: open it **from the

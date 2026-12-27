@@ -1,3 +1,5 @@
+using System.Net;
+using System.Text.Json;
 using CryptoExchange.Net.Objects.Sockets;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -66,11 +68,16 @@ public sealed class AutonomousAgentService : BackgroundService
 
         using var streamLifetime = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         var subscriptions = await StartUserStreamsAsync(streamLifetime.Token);
+        // LLM errors that will not fix themselves within one interval (quota,
+        // bad key, unknown model) pause the loop instead of retrying and
+        // logging a full stack trace every few seconds.
+        var configErrorCooldown = TimeSpan.FromMinutes(15);
 
         try
         {
             while (!stoppingToken.IsCancellationRequested)
             {
+                var delay = TimeSpan.FromSeconds(Math.Max(5, auto.IntervalSeconds));
                 try
                 {
                     await RunDecisionCycleAsync(stoppingToken);
@@ -79,12 +86,49 @@ public sealed class AutonomousAgentService : BackgroundService
                 {
                     break;
                 }
+                catch (HttpOperationException ex) when (ex.StatusCode == HttpStatusCode.PaymentRequired)
+                {
+                    delay = configErrorCooldown;
+                    _logger.LogError(
+                        "LLM quota exhausted (HTTP 402): {Reason} Autonomous cycle paused for {Minutes} minutes. " +
+                        "Point Agent__Llm__ApiKey / Agent__Llm__Model / Agent__Llm__Endpoint at a funded provider and restart.",
+                        SummarizeProviderError(ex), configErrorCooldown.TotalMinutes);
+                }
+                catch (HttpOperationException ex) when (ex.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                {
+                    delay = configErrorCooldown;
+                    _logger.LogError(
+                        "LLM rejected the API key (HTTP {StatusCode}): {Reason} Autonomous cycle paused for {Minutes} minutes. " +
+                        "Check Agent__Llm__ApiKey (and Agent__Llm__Endpoint / Agent__Llm__Model), then restart.",
+                        (int?)ex.StatusCode, SummarizeProviderError(ex), configErrorCooldown.TotalMinutes);
+                }
+                catch (HttpOperationException ex) when ((int?)ex.StatusCode == 429)
+                {
+                    delay = TimeSpan.FromSeconds(Math.Max(60, auto.IntervalSeconds * 2));
+                    _logger.LogWarning(
+                        "LLM rate limited (HTTP 429): {Reason} Retrying in {Delay}s.",
+                        SummarizeProviderError(ex), delay.TotalSeconds);
+                }
+                catch (HttpOperationException ex) when ((int?)ex.StatusCode is 400 or 404)
+                {
+                    delay = configErrorCooldown;
+                    _logger.LogError(
+                        "LLM rejected the request (HTTP {StatusCode}): {Reason} Autonomous cycle paused for {Minutes} minutes. " +
+                        "Check Agent__Llm__Model / Agent__Llm__Endpoint / Agent__Llm__Provider.",
+                        (int?)ex.StatusCode, SummarizeProviderError(ex), configErrorCooldown.TotalMinutes);
+                }
+                catch (HttpOperationException ex)
+                {
+                    _logger.LogWarning(
+                        "LLM call failed (HTTP {StatusCode}): {Reason} Retrying next cycle.",
+                        (int?)ex.StatusCode, SummarizeProviderError(ex));
+                }
                 catch (Exception ex)
                 {
                     _logger.LogError(ex, "Error in autonomous decision cycle");
                 }
 
-                await Task.Delay(TimeSpan.FromSeconds(Math.Max(5, auto.IntervalSeconds)), stoppingToken);
+                await Task.Delay(delay, stoppingToken);
             }
         }
         finally
@@ -235,6 +279,47 @@ Analyze the situation. Call any Trading.* functions you need, then decide and ex
             _logger.LogInformation("Autonomous cycle -> HOLD");
         else
             _logger.LogInformation("Autonomous cycle decision:\n{Decision}", content);
+    }
+
+    private static string SummarizeProviderError(HttpOperationException ex)
+    {
+        var text = ex.ResponseContent;
+        if (string.IsNullOrWhiteSpace(text))
+            text = ex.Message;
+        if (string.IsNullOrWhiteSpace(text))
+            return "(no provider message)";
+
+        // OpenAI-compatible errors are JSON: {"error":{"message":"...","type":"..."}}.
+        try
+        {
+            using var doc = JsonDocument.Parse(text);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                doc.RootElement.TryGetProperty("error", out var err))
+            {
+                if (err.ValueKind == JsonValueKind.String)
+                    return OneLine(err.GetString());
+                if (err.ValueKind == JsonValueKind.Object &&
+                    err.TryGetProperty("message", out var msg) &&
+                    msg.ValueKind == JsonValueKind.String)
+                {
+                    return OneLine(msg.GetString());
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            // not JSON — fall through to the raw body
+        }
+
+        return OneLine(text);
+    }
+
+    private static string OneLine(string? value, int maxLength = 300)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return "(no provider message)";
+        var line = string.Join(' ', value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return line.Length <= maxLength ? line : line[..maxLength] + "…";
     }
 
     private static void AppendTicker(
