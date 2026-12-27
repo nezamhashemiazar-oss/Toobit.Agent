@@ -82,10 +82,19 @@ MapLegacy("LLM_ENDPOINT", "Agent:Llm:Endpoint");
 MapLegacy("LLM_ORGANIZATION", "Agent:Llm:Organization");
 MapLegacy("LLM_TEMPERATURE", "Agent:Llm:Temperature");
 MapLegacy("LLM_MAX_TOKENS", "Agent:Llm:MaxTokens");
+MapLegacy("LLM_ENABLE_TOOL_CALLS", "Agent:Llm:EnableToolCalls");
+MapLegacy("LLM_MAX_TOOL_ROUNDS", "Agent:Llm:MaxToolRounds");
 MapLegacy("AUTONOMOUS_ENABLED", "Agent:Autonomous:Enabled");
 MapLegacy("AUTONOMOUS_INTERVAL_SECONDS", "Agent:Autonomous:IntervalSeconds");
 MapLegacy("AUTONOMOUS_WATCH_SYMBOLS", "Agent:Autonomous:WatchSymbols");
 MapLegacy("AUTONOMOUS_SYSTEM_PROMPT", "Agent:Autonomous:SystemPrompt");
+MapLegacy("AUTONOMOUS_MIN_INTERVAL_SECONDS", "Agent:Autonomous:MinIntervalSeconds");
+MapLegacy("AUTONOMOUS_ALLOW_TRADING", "Agent:Autonomous:AllowTrading");
+MapLegacy("AUTONOMOUS_MAX_SNAPSHOT_CHARS", "Agent:Autonomous:MaxSnapshotChars");
+MapLegacy("DRY_RUN", "Agent:Trading:DryRun");
+MapLegacy("TRADING_DRY_RUN", "Agent:Trading:DryRun");
+MapLegacy("TRADING_REQUIRE_CONFIRMATION", "Agent:Trading:RequireConfirmation");
+MapLegacy("TRADING_CONFIRMATION_TTL_SECONDS", "Agent:Trading:ConfirmationTtlSeconds");
 MapLegacy("MCP_ENABLED", "Agent:Mcp:Enabled");
 MapLegacy("MCP_READ_ONLY", "Agent:Mcp:ReadOnly");
 MapLegacy("CHAT_MAX_HISTORY_MESSAGES", "Agent:Chat:MaxHistoryMessages");
@@ -95,12 +104,14 @@ MapLegacy("TELEGRAM_ALLOWED_USER_IDS", "Agent:Telegram:AllowedUserIds");
 MapLegacy("TELEGRAM_API_URL", "Agent:Telegram:ApiUrl");
 MapLegacy("TELEGRAM_PROXY", "Agent:Telegram:Proxy");
 MapLegacy("TELEGRAM_POLL_TIMEOUT_SECONDS", "Agent:Telegram:PollTimeoutSeconds");
+MapLegacy("TELEGRAM_ALLOW_FIRST_USER_OWNER", "Agent:Telegram:AllowFirstUserAsOwner");
 MapLegacy("WEB_ENABLED", "Agent:Web:Enabled");
 MapLegacy("WEB_PORT", "Agent:Web:Port");
 MapLegacy("WEB_PUBLIC_URL", "Agent:Web:PublicUrl");
 MapLegacy("WEB_TRADING_ENABLED", "Agent:Web:TradingEnabled");
 MapLegacy("WEB_REQUIRE_TELEGRAM_AUTH", "Agent:Web:RequireTelegramAuth");
 MapLegacy("WEB_DATA_DIR", "Agent:Web:DataDir");
+MapLegacy("WEB_MAX_AUTH_AGE_SECONDS", "Agent:Web:MaxAuthAgeSeconds");
 if (legacyOverrides.Count > 0)
     builder.Configuration.AddInMemoryCollection(legacyOverrides);
 
@@ -171,6 +182,12 @@ if (agentOptions.Mcp.Enabled && !runMcpStdio)
 logger.LogInformation("MCP Server: {McpEnabled}", runMcpStdio);
 logger.LogInformation("Autonomous Agent: {AutoEnabled}", agentOptions.Autonomous.Enabled);
 logger.LogInformation(
+    "Agent order safety: {Mode}; autonomous trading {AutoTrading}",
+    agentOptions.Mcp.ReadOnly ? "READ-ONLY" :
+    agentOptions.Trading.DryRun ? "DRY-RUN (set TRADING_DRY_RUN=false for live orders)" :
+    agentOptions.Trading.RequireConfirmation ? "LIVE, chat orders need /confirm" : "LIVE, no confirmation",
+    agentOptions.Autonomous.AllowTrading ? "allowed" : "off");
+logger.LogInformation(
     "Telegram Bot: {TelegramEnabled}",
     agentOptions.Telegram.Enabled && !string.IsNullOrWhiteSpace(agentOptions.Telegram.BotToken));
 logger.LogInformation(
@@ -214,7 +231,30 @@ static async Task RunCliAsync(IServiceProvider services)
         if (line == "/help")
         {
             Console.WriteLine("Talk in plain language, e.g. \"analyze BTC-SWAP-USDT on 4h\" or \"show my balances and positions\".");
-            Console.WriteLine("Commands: /reset (clear conversation), /exit (quit).");
+            Console.WriteLine("Commands: /reset (clear conversation), /pending, /confirm <id>, /cancel [id], /exit (quit).");
+            Console.WriteLine();
+            continue;
+        }
+
+        if (line.StartsWith("/confirm", StringComparison.OrdinalIgnoreCase))
+        {
+            var id = line.Length > 8 ? line[8..].Trim() : null;
+            Console.WriteLine(await chat.ConfirmAsync("cli", id));
+            Console.WriteLine();
+            continue;
+        }
+
+        if (line.StartsWith("/cancel", StringComparison.OrdinalIgnoreCase))
+        {
+            var id = line.Length > 7 ? line[7..].Trim() : null;
+            Console.WriteLine(chat.CancelPending("cli", id));
+            Console.WriteLine();
+            continue;
+        }
+
+        if (line is "/pending" or "/mode")
+        {
+            Console.WriteLine(chat.DescribePending("cli"));
             Console.WriteLine();
             continue;
         }
@@ -236,7 +276,10 @@ static async Task RunCliAsync(IServiceProvider services)
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine($"Error: {ex.Message}");
+            var info = LlmErrorInfo.From(ex);
+            Console.Error.WriteLine(info.Kind == LlmErrorKind.Other
+                ? $"Error: {ex.Message}"
+                : $"LLM error ({info.Describe()}) - {info.Hint()}");
         }
     }
 }

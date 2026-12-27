@@ -62,8 +62,12 @@ public sealed class TelegramBotService : BackgroundService
         using var http = CreateHttpClient(tg.Proxy, pollTimeout);
 
         var allowed = ParseAllowed(tg.AllowedUserIds);
-        if (allowed.Count == 0)
+        if (allowed.Count == 0 && tg.AllowFirstUserAsOwner)
             LoadOwner(allowed);
+        if (allowed.Count == 0 && !tg.AllowFirstUserAsOwner)
+            _logger.LogWarning(
+                "TELEGRAM_ALLOWED_USER_IDS is empty: the bot will refuse everyone and reply with their user id. " +
+                "Set TELEGRAM_ALLOWED_USER_IDS=<your id> (or TELEGRAM_ALLOW_FIRST_USER_OWNER=true for the legacy first-user-owns-the-bot mode).");
 
         if (!await ConnectAsync(http, apiBase, token, allowed, stoppingToken))
             return;
@@ -131,7 +135,7 @@ public sealed class TelegramBotService : BackgroundService
                 await SetCommandsAsync(http, apiBase, token, ct);
                 if (allowed.Count > 0)
                     _logger.LogInformation("Telegram allow-list contains {Count} user(s).", allowed.Count);
-                else
+                else if (_options.Value.Telegram.AllowFirstUserAsOwner)
                     _logger.LogInformation("Telegram allow-list is empty; the first user who messages the bot becomes its owner.");
                 return true;
             }
@@ -185,7 +189,7 @@ public sealed class TelegramBotService : BackgroundService
             await SendMessageAsync(
                 http, apiBase, token, message.ChatId,
                 $"Not authorized. Your Telegram user ID is {message.UserId}. " +
-                "Add it to Agent:Telegram:AllowedUserIds (or TELEGRAM_ALLOWED_USER_IDS).",
+                "Add it to TELEGRAM_ALLOWED_USER_IDS (or Agent__Telegram__AllowedUserIds) and redeploy.",
                 ct);
             return;
         }
@@ -207,7 +211,9 @@ public sealed class TelegramBotService : BackgroundService
 
         if (text.StartsWith('/'))
         {
-            var command = text.Split(' ', 2)[0].Split('@')[0].ToLowerInvariant();
+            var parts = text.Split(' ', 2, StringSplitOptions.TrimEntries);
+            var command = parts[0].Split('@')[0].ToLowerInvariant();
+            var argument = parts.Length > 1 ? parts[1] : null;
             reply = command switch
             {
                 "/start" or "/help" => HelpText(),
@@ -215,6 +221,9 @@ public sealed class TelegramBotService : BackgroundService
                 "/reset" => ResetConversation(sessionId),
                 "/status" => await BuildStatusAsync(ct),
                 "/chart" => ChartText(out chartUrl),
+                "/confirm" => await _chat.ConfirmAsync(sessionId, argument, ct),
+                "/cancel" => _chat.CancelPending(sessionId, argument),
+                "/pending" or "/mode" => _chat.DescribePending(sessionId),
                 _ => null
             };
             if (reply is null)
@@ -236,16 +245,24 @@ public sealed class TelegramBotService : BackgroundService
             {
                 throw;
             }
-            catch (HttpOperationException ex) when (ex.StatusCode == HttpStatusCode.PaymentRequired)
+            catch (InvalidOperationException ex) when (ex.Message.StartsWith("No LLM is configured", StringComparison.Ordinal))
             {
-                _logger.LogError(ex, "LLM quota exhausted (HTTP 402) for chat {ChatId}", message.ChatId);
-                reply = "LLM quota exhausted (HTTP 402): the configured model's free activity has ended or needs credit. " +
-                        "Set Agent__Llm__Model / Agent__Llm__Endpoint / Agent__Llm__ApiKey to a funded provider and restart the bot.";
+                reply = ex.Message;
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Telegram chat error for chat {ChatId}", message.ChatId);
-                reply = "Sorry, something went wrong while processing your message. Check the server logs and try again.";
+                var info = LlmErrorInfo.From(ex);
+                _logger.LogDebug(ex, "Telegram chat error details");
+                if (info.Kind == LlmErrorKind.Other)
+                {
+                    _logger.LogError("Telegram chat error for chat {ChatId}: {Type}: {Message}", message.ChatId, ex.GetType().Name, Sanitize(ex.Message, token));
+                    reply = "Sorry, something went wrong while processing your message. Check the server logs and try again.";
+                }
+                else
+                {
+                    _logger.LogError("LLM call failed for chat {ChatId} ({Error}) - {Hint}", message.ChatId, info.Describe(), info.Hint());
+                    reply = $"The AI provider returned an error ({info.Describe()}).\nFix: {info.Hint()}";
+                }
             }
         }
 
@@ -288,6 +305,9 @@ public sealed class TelegramBotService : BackgroundService
         "Commands:\n" +
         "/status — spot/futures balances and open positions\n" +
         "/chart — open the live chart (Telegram Mini App)\n" +
+        "/confirm <id> — send an order the agent prepared\n" +
+        "/cancel [id] — drop prepared orders\n" +
+        "/pending — prepared orders and the trading safety mode\n" +
         "/reset — clear this conversation\n" +
         "/id — show your Telegram user ID\n" +
         "/help — show this message";
@@ -347,6 +367,7 @@ public sealed class TelegramBotService : BackgroundService
             sb.AppendLine($"Positions: error - {positions.Error?.Message ?? positions.Error?.ErrorType.ToString() ?? "unknown error"}");
         }
 
+        sb.AppendLine($"Agent order mode: {_chat.DescribeMode()}");
         return sb.ToString().TrimEnd();
     }
 
@@ -357,6 +378,9 @@ public sealed class TelegramBotService : BackgroundService
         {
             if (allowed.Count > 0)
                 return allowed.Contains(userId);
+
+            if (!_options.Value.Telegram.AllowFirstUserAsOwner)
+                return false;
 
             LoadOwnerUnlocked(allowed);
             if (allowed.Count > 0)
@@ -453,6 +477,10 @@ public sealed class TelegramBotService : BackgroundService
             commands = new[]
             {
                 new { command = "status", description = "Spot/futures balances and open positions" },
+                new { command = "chart", description = "Open the live chart (Mini App)" },
+                new { command = "pending", description = "Orders waiting for /confirm and the safety mode" },
+                new { command = "confirm", description = "Send a prepared order: /confirm <id>" },
+                new { command = "cancel", description = "Drop prepared orders" },
                 new { command = "reset", description = "Clear this conversation" },
                 new { command = "id", description = "Show your Telegram user ID" },
                 new { command = "help", description = "Show help" }

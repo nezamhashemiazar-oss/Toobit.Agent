@@ -21,6 +21,7 @@ public sealed class ChatService
     private readonly Kernel _kernel;
     private readonly MemoryStore _memory;
     private readonly ChatHistoryStore _store;
+    private readonly TradeGuard _guard;
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _gates = new();
 
     public ChatService(
@@ -28,8 +29,10 @@ public sealed class ChatService
         IOptions<AgentOptions> options,
         Kernel kernel,
         MemoryStore memory,
-        ChatHistoryStore store)
+        ChatHistoryStore store,
+        TradeGuard guard)
     {
+        _guard = guard;
         _logger = logger;
         _options = options;
         _kernel = kernel;
@@ -46,6 +49,9 @@ public sealed class ChatService
         await gate.WaitAsync(ct);
         try
         {
+            if (!_kernel.HasChatCompletion())
+                throw new InvalidOperationException(
+                    "No LLM is configured on the server. Set LLM_PROVIDER, LLM_MODEL, LLM_API_KEY and LLM_ENDPOINT, then redeploy.");
             var chat = _kernel.GetRequiredService<IChatCompletionService>();
             var opts = _options.Value;
             var auto = opts.Autonomous;
@@ -63,6 +69,7 @@ DIRECT CHAT MODE
 - Answer the user's message. Use the Trading plugin functions whenever you need live market data, account data or to execute an action.
 - Current UTC time: {DateTime.UtcNow:O}
 - Do not answer with only HOLD in direct chat; always respond to what the user asked.
+- Order safety mode right now: {_guard.DescribeMode()}.
 """);
 
             foreach (var turn in _store.Load(sessionId))
@@ -78,11 +85,16 @@ DIRECT CHAT MODE
             var settings = new OpenAIPromptExecutionSettings
             {
                 Temperature = opts.Llm.Temperature,
-                MaxTokens = opts.Llm.MaxTokens,
-                ToolCallBehavior = ToolCallBehavior.AutoInvokeKernelFunctions
+                MaxTokens = opts.Llm.MaxTokens
             };
+            if (opts.Llm.EnableToolCalls)
+                settings.FunctionChoiceBehavior = FunctionChoiceBehavior.Auto(autoInvoke: true);
 
-            var response = await chat.GetChatMessageContentAsync(history, settings, _kernel, ct);
+            ChatMessageContent response;
+            using (TradeGuard.BeginScope(TradeSource.Chat, sessionId))
+            {
+                response = await chat.GetChatMessageContentAsync(history, settings, _kernel, ct);
+            }
             var answer = response.Content?.Trim();
             if (string.IsNullOrWhiteSpace(answer))
                 throw new InvalidOperationException("The LLM returned an empty response.");
@@ -100,5 +112,33 @@ DIRECT CHAT MODE
         }
     }
 
-    public void Reset(string sessionId) => _store.Clear(sessionId);
+    public void Reset(string sessionId)
+    {
+        _store.Clear(sessionId);
+        _guard.Cancel(sessionId, null);
+    }
+
+    /// <summary>Sends a parked order after the user typed /confirm [id].</summary>
+    public Task<string> ConfirmAsync(string sessionId, string? id, CancellationToken ct = default)
+        => _guard.ConfirmAsync(_kernel, sessionId, id, ct);
+
+    /// <summary>Drops a parked order (all of them when id is empty).</summary>
+    public string CancelPending(string sessionId, string? id)
+    {
+        var removed = _guard.Cancel(sessionId, id);
+        return removed == 0 ? "Nothing was waiting for confirmation." : $"Cancelled {removed} pending order(s). Nothing was sent.";
+    }
+
+    /// <summary>Lists parked orders for the session.</summary>
+    public string DescribePending(string sessionId)
+    {
+        var pending = _guard.ListPending(sessionId);
+        if (pending.Count == 0)
+            return $"No orders waiting for confirmation.\nMode: {_guard.DescribeMode()}";
+        return "Waiting for confirmation:\n" +
+               string.Join('\n', pending.Select(p => $"• {p.Id}: {p.Summary} (expires {p.Expires:HH:mm} UTC)")) +
+               "\nSend /confirm <id> or /cancel <id>.";
+    }
+
+    public string DescribeMode() => _guard.DescribeMode();
 }

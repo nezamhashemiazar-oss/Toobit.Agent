@@ -41,6 +41,37 @@ public sealed class AgentOptions
     /// Telegram Mini App web host settings (live chart + trading UI served by Kestrel).
     /// </summary>
     public WebOptions Web { get; set; } = new();
+
+    /// <summary>
+    /// Order-safety settings for everything the LLM can do (Telegram chat,
+    /// CLI chat and the autonomous loop).
+    /// </summary>
+    public TradingSafetyOptions Trading { get; set; } = new();
+}
+
+/// <summary>
+/// Guards every order/cancel/leverage/margin call the LLM makes through the
+/// Trading plugin. Defaults are safe: nothing reaches the exchange until the
+/// owner turns dry-run off, and chat orders then still need /confirm.
+/// </summary>
+public sealed class TradingSafetyOptions
+{
+    /// <summary>
+    /// Paper mode for LLM-initiated writes. When true (default) every write
+    /// function is simulated and logged; nothing is sent to Toobit.
+    /// Env: TRADING_DRY_RUN (or DRY_RUN).
+    /// </summary>
+    public bool DryRun { get; set; } = true;
+
+    /// <summary>
+    /// When dry-run is off, chat-initiated writes are parked and only sent
+    /// after the user replies /confirm &lt;id&gt; in Telegram (or the CLI).
+    /// Env: TRADING_REQUIRE_CONFIRMATION.
+    /// </summary>
+    public bool RequireConfirmation { get; set; } = true;
+
+    /// <summary>How long a parked order waits for /confirm, seconds.</summary>
+    public int ConfirmationTtlSeconds { get; set; } = 300;
 }
 
 public sealed class WebOptions
@@ -83,7 +114,7 @@ public sealed class WebOptions
     public string? DataDir { get; set; }
 
     /// <summary>Maximum accepted age of Telegram initData auth_date, seconds.</summary>
-    public int MaxAuthAgeSeconds { get; set; } = 300;
+    public int MaxAuthAgeSeconds { get; set; } = 3600;
 }
 
 public sealed class ToobitCredentialsOptions
@@ -148,6 +179,19 @@ public sealed class LlmOptions
     /// Max tokens for responses.
     /// </summary>
     public int MaxTokens { get; set; } = 4096;
+
+    /// <summary>
+    /// Send tool (function) definitions to the model. Turn off for providers
+    /// or models that reject the "tools" field; the agent then answers from
+    /// the snapshot only. Env: LLM_ENABLE_TOOL_CALLS.
+    /// </summary>
+    public bool EnableToolCalls { get; set; } = true;
+
+    /// <summary>
+    /// Maximum model round-trips with tool calls per request (each round is
+    /// one LLM call). Caps cost and rate-limit pressure. Env: LLM_MAX_TOOL_ROUNDS.
+    /// </summary>
+    public int MaxToolRounds { get; set; } = 6;
 }
 
 public sealed class AutonomousOptions
@@ -160,7 +204,35 @@ public sealed class AutonomousOptions
     /// <summary>
     /// Polling / decision interval in seconds.
     /// </summary>
-    public int IntervalSeconds { get; set; } = 30;
+    public int IntervalSeconds { get; set; } = 120;
+
+    /// <summary>
+    /// Floor for <see cref="IntervalSeconds"/> so a typo cannot hammer the
+    /// LLM provider into rate limits. Env: AUTONOMOUS_MIN_INTERVAL_SECONDS.
+    /// </summary>
+    public int MinIntervalSeconds { get; set; } = 60;
+
+    /// <summary>Upper bound of the back-off after 429/5xx errors, seconds.</summary>
+    public int MaxBackoffSeconds { get; set; } = 1800;
+
+    /// <summary>
+    /// Pause after a fatal provider answer (401/402/403/404: bad key, no
+    /// credit, unknown model), minutes. The loop logs once and retries after it.
+    /// </summary>
+    public int FatalPauseMinutes { get; set; } = 60;
+
+    /// <summary>
+    /// Let the autonomous loop call write functions (orders, cancels,
+    /// leverage). Default false: the loop only analyses and recommends.
+    /// Even when true, Agent:Trading:DryRun still simulates the writes.
+    /// Env: AUTONOMOUS_ALLOW_TRADING.
+    /// </summary>
+    public bool AllowTrading { get; set; }
+
+    /// <summary>
+    /// Maximum characters of market + account snapshot sent each cycle.
+    /// </summary>
+    public int MaxSnapshotChars { get; set; } = 4000;
 
     /// <summary>
     /// Symbols the autonomous agent should watch (e.g. "BTCUSDT", "BTC-SWAP-USDT").
@@ -188,7 +260,7 @@ public sealed class AutonomousOptions
         - Before any order: know the price (market_get_ticker_price / market_get_depth), the rules (market_get_exchange_info, market_get_risk_limits) and the account (account_get_info, futures_get_balance, futures_get_positions).
         - Prefer the dedicated tools (futures_place_order / spot_place_order for orders, futures_set_trading_stop for TP/SL, futures_flash_close and futures_reverse_position for exits). Futures sides are BUY_OPEN, SELL_OPEN, BUY_CLOSE and SELL_CLOSE; a futures MARKET order is sent as LIMIT with priceType MARKET, exactly as the official Toobit.Net adapter does. Batch futures orders do not support STOP: use futures_place_order for STOP orders.
         - Every quantity is in the BASE coin (BTC for BTCUSDT). Spot symbols look like BTCUSDT; USDT-M futures symbols look like BTC-SWAP-USDT. If the user speaks in USDT, convert using the current price before sizing.
-        - There is no confirmation step in this agent: a write tool call executes as soon as it passes validation (unless read-only mode is on). Double-check symbol, side, quantity and price before calling it, then verify with the order/position tools.
+        - Order safety: every write function goes through a guard. In DRY-RUN mode (the default) it is simulated and the result says DRY_RUN; tell the user plainly nothing was sent. When a result says PENDING_CONFIRMATION, the order was NOT sent: tell the user to reply /confirm <id> (or /cancel). Never claim an order was placed unless the result shows an exchange order id. Double-check symbol, side, quantity and price before calling a write tool, then verify with the order/position tools.
         - A successful order response means "accepted", not "filled". Say so, and check positions/orders if it matters.
         - Suggest a stop loss when the user opens without one, but respect their call.
         - READ-ONLY MODE: when Agent:Mcp:ReadOnly is true, every write tool (orders, cancels, leverage, margin, transfers, withdrawals) is disabled in both the MCP tools and the autonomous Trading plugin; say clearly that writes are blocked.
@@ -200,7 +272,7 @@ public sealed class AutonomousOptions
 
         YOU ARE A FULL AGENT, NOT ONLY A TRADER
         - You are reachable two ways: as an MCP stdio server that any MCP client (Claude, Cursor) can call, and as an autonomous background loop that snapshots the watched symbols and your account every cycle and may call the Trading plugin.
-        - Configuration lives in appsettings.json / Agent environment variables (Toobit keys, LLM provider/model/endpoint, Autonomous watch symbols and strategy prompt, MCP read-only). You have no tool that rewrites config or restarts the host mid-chat, so NEVER say "I can't" (or "I'm unable" / "not possible") about a config or cadence request. Instead: (1) give the exact change — the env var name and value (e.g. Agent__Autonomous__IntervalSeconds=15, Agent__Autonomous__WatchSymbols=...) plus the restart step (set the variable, restart the host, e.g. dotnet src/Toobit.Agent.Host/bin/Release/net11.0/Toobit.Agent.Host.dll); (2) save the requested value with RememberNote so it survives; (3) do the closest thing right now (run the scan on demand with your tools) and say plainly that the new setting takes effect after restart. If the requested setting does not exist (e.g. a separate report cadence or a WebSocket toggle — only Agent:Autonomous:IntervalSeconds exists), say so plainly, name the closest existing setting, and never invent setting names.
+        - Configuration lives in appsettings.json / Agent environment variables (Toobit keys, LLM provider/model/endpoint, Autonomous watch symbols and strategy prompt, MCP read-only, TRADING_DRY_RUN, TRADING_REQUIRE_CONFIRMATION, AUTONOMOUS_ALLOW_TRADING). You have no tool that rewrites config or restarts the host mid-chat, so NEVER say "I can't" (or "I'm unable" / "not possible") about a config or cadence request. Instead: (1) give the exact change — the env var name and value (e.g. Agent__Autonomous__IntervalSeconds=15, Agent__Autonomous__WatchSymbols=...) plus the restart step (set the variable, restart the host, e.g. dotnet src/Toobit.Agent.Host/bin/Release/net11.0/Toobit.Agent.Host.dll); (2) save the requested value with RememberNote so it survives; (3) do the closest thing right now (run the scan on demand with your tools) and say plainly that the new setting takes effect after restart. If the requested setting does not exist (e.g. a separate report cadence or a WebSocket toggle — only Agent:Autonomous:IntervalSeconds exists), say so plainly, name the closest existing setting, and never invent setting names.
         - The official Toobit agent skills live in this repo under skills/ and .claude/skills/toobit-net/; the exchange facts in this prompt (tool names, symbol formats, futures sides, MARKET-as-LIMIT) come from those docs and the official Toobit.Net client.
         - When the user asks for something you have no tool for: use the closest market/account tool, read the returned error, or say exactly which setting or endpoint is missing. Don't decline silently.
 
@@ -290,4 +362,12 @@ public sealed class TelegramOptions
     /// Long-polling timeout in seconds passed to getUpdates (0-50).
     /// </summary>
     public int PollTimeoutSeconds { get; set; } = 30;
+
+    /// <summary>
+    /// Legacy behaviour: with an empty allow-list, the first user who messages
+    /// the bot becomes its owner. Off by default because container file
+    /// systems (Railway) reset on every deploy, which would let any stranger
+    /// claim a bot that can trade. Env: TELEGRAM_ALLOW_FIRST_USER_OWNER.
+    /// </summary>
+    public bool AllowFirstUserAsOwner { get; set; }
 }
