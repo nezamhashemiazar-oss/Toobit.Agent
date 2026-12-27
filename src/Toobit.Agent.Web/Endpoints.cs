@@ -213,7 +213,6 @@ public static class MiniAppEndpoints
 
                 var posObjs = new List<object>();
                 var regEntries = new List<(long, PositionRegistry.Entry)>();
-                long nextId = 1;
                 decimal unrealized = 0, realized = 0;
                 foreach (var p in positions)
                 {
@@ -224,7 +223,9 @@ public static class MiniAppEndpoints
                     var inst = ChartSymbolMap.Resolve(p.Symbol);
                     var side = p.PositionSide == PositionSide.Long ? "LONG" : "SHORT";
                     var qty = Math.Abs(p.Position);
-                    var id = nextId++;
+                    // Stable id per (symbol, side): a refresh can never make an
+                    // old id point at a different position.
+                    var id = PositionRegistry.StableId(p.Symbol, side);
                     regEntries.Add((id, new PositionRegistry.Entry(inst?.Id ?? 0, p.Symbol, side, qty)));
                     unrealized += p.UnrealizedPnl;
                     realized += p.RealizedPnl;
@@ -244,7 +245,10 @@ public static class MiniAppEndpoints
                         openedMs = 0L
                     });
                 }
-                registry.Replace(regEntries);
+                // A failed positions call must not wipe the registry (that made
+                // Close/Save SL-TP fail with "Position not found").
+                if (positionsTask.Result.Success)
+                    registry.Replace(regEntries);
 
                 var orderObjs = openOrders.Select(o =>
                 {
@@ -602,7 +606,11 @@ public static class MiniAppEndpoints
             var body = await ReadBody(ctx, ct);
             var id = BodyDecimal(body, "id") ?? 0;
             if (!registry.TryGet((long)id, out var entry))
-                return Fail("Position not found (refresh the account first)");
+            {
+                try { await BuildAccountAsync(true, ct); } catch { /* fall through */ }
+                if (!registry.TryGet((long)id, out entry))
+                    return Fail("Position not found on Toobit (it may already be closed). Pull down to refresh.");
+            }
             var qtyArg = BodyDecimal(body, "qty");
             var qty = qtyArg is > 0 ? qtyArg.Value : entry.Quantity;
             if (qty <= 0) return Fail("Parameter 'qty' must be greater than zero");
@@ -630,7 +638,11 @@ public static class MiniAppEndpoints
             var body = await ReadBody(ctx, ct);
             var id = BodyDecimal(body, "id") ?? 0;
             if (!registry.TryGet((long)id, out var entry))
-                return Fail("Position not found (refresh the account first)");
+            {
+                try { await BuildAccountAsync(true, ct); } catch { /* fall through */ }
+                if (!registry.TryGet((long)id, out entry))
+                    return Fail("Position not found on Toobit (it may already be closed). Pull down to refresh.");
+            }
             var sl = BodyDecimal(body, "sl") ?? 0;
             var tp = BodyDecimal(body, "tp") ?? 0;
             var side = entry.Side == "LONG" ? PositionSide.Long : PositionSide.Short;

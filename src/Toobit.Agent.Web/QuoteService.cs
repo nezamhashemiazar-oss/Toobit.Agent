@@ -144,4 +144,20 @@ public sealed class PositionRegistry
     }
 
     public bool TryGet(long id, out Entry entry) => _entries.TryGetValue(id, out entry!);
+
+    /// <summary>Deterministic positive id (FNV-1a, 31 bits) for symbol+side.</summary>
+    public static long StableId(string symbol, string side)
+    {
+        unchecked
+        {
+            uint h = 2166136261;
+            foreach (var ch in (symbol ?? "").ToUpperInvariant() + "|" + side)
+            {
+                h ^= ch;
+                h *= 16777619;
+            }
+            var id = (long)(h & 0x7FFFFFFF);
+            return id == 0 ? 1 : id;
+        }
+    }
 }
