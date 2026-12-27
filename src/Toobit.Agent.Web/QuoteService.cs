@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
 using Toobit.Agent.Core.Services;
+using Toobit.Net.Objects.Models;
 
 namespace Toobit.Agent.Web;
 
@@ -14,9 +15,10 @@ public sealed class QuoteInfo
 }
 
 /// <summary>
-/// Live quote cache fed by a 2-second REST poll of the four chart instruments
-/// (futures tickers; best bid/ask refreshed every ~10s). Also evaluates price
-/// alerts and advances playing replays on every poll.
+/// Live quote cache fed by a 2-second REST poll of all registered chart
+/// instruments (one all-tickers call; best bid/ask refreshed every ~10s via
+/// one all-book-tickers call). Also evaluates price alerts and advances
+/// playing replays on every poll.
 /// </summary>
 public sealed class QuoteService
 {
@@ -70,11 +72,27 @@ public sealed class QuoteService
     {
         _pollCount++;
         var nowSec = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        foreach (var inst in ChartSymbolMap.Instruments)
+        var bySymbol = ChartSymbolMap.Instruments.ToDictionary(i => i.FuturesSymbol, StringComparer.OrdinalIgnoreCase);
+
+        Dictionary<string, (decimal Bid, decimal Ask)>? books = null;
+        if (_pollCount % 5 == 0)
         {
-            var tickers = await _exchange.GetFuturesTickersAsync(inst.FuturesSymbol, ct: ct);
-            var ticker = tickers.Data?.FirstOrDefault();
-            if (ticker is null) continue;
+            try
+            {
+                var allBooks = await _exchange.GetFuturesBookTickersAsync(ct: ct);
+                if (allBooks.Data is not null)
+                    books = allBooks.Data.ToDictionary(b => b.Symbol, b => (b.BestBidPrice ?? 0m, b.BestAskPrice ?? 0m), StringComparer.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                // keep last bid/ask
+            }
+        }
+
+        var allTickers = await _exchange.GetFuturesTickersAsync(ct: ct);
+        foreach (var ticker in allTickers.Data ?? Array.Empty<ToobitTicker>())
+        {
+            if (ticker.Symbol is null || !bySymbol.TryGetValue(ticker.Symbol, out var inst)) continue;
 
             var last = ticker.LastPrice ?? 0m;
             var open = ticker.OpenPrice ?? 0m;
@@ -95,24 +113,10 @@ public sealed class QuoteService
                 Change24h = change
             };
 
-            if (_pollCount % 5 == 0)
+            if (books is not null && books.TryGetValue(inst.FuturesSymbol, out var book))
             {
-                try
-                {
-                    var books = await _exchange.GetFuturesBookTickersAsync(inst.FuturesSymbol, ct);
-                    var book = books.Data?.FirstOrDefault();
-                    var bestBid = book?.BestBidPrice ?? 0m;
-                    var bestAsk = book?.BestAskPrice ?? 0m;
-                    if (book is not null && (bestBid > 0 || bestAsk > 0))
-                    {
-                        if (bestBid > 0) quote.Bid = bestBid;
-                        if (bestAsk > 0) quote.Ask = bestAsk;
-                    }
-                }
-                catch
-                {
-                    // keep last bid/ask
-                }
+                if (book.Bid > 0) quote.Bid = book.Bid;
+                if (book.Ask > 0) quote.Ask = book.Ask;
             }
 
             _quotes[inst.Id] = quote;

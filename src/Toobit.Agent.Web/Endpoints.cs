@@ -43,9 +43,65 @@ public static class MiniAppEndpoints
         var tickCache = new System.Collections.Concurrent.ConcurrentDictionary<int, (DateTimeOffset At, decimal Tick)>();
         var accountGate = new SemaphoreSlim(1, 1);
         (DateTimeOffset At, Dictionary<string, object?> Payload, Dictionary<string, object?> Summary)? accountCache = null;
+        var instrumentsGate = new SemaphoreSlim(1, 1);
+        var instrumentsReady = false;
+        var tickMapGate = new SemaphoreSlim(1, 1);
+        (DateTimeOffset At, Dictionary<string, decimal> Ticks)? tickMap = null;
+
+        // Populates ChartSymbolMap from the exchange contract list (all USDT-M
+        // perpetuals) exactly once, so the symbol menu and position/order
+        // resolution know every tradable symbol, not just the seed four.
+        async Task EnsureInstrumentsAsync(CancellationToken ct)
+        {
+            if (instrumentsReady) return;
+            await instrumentsGate.WaitAsync(ct);
+            try
+            {
+                if (instrumentsReady) return;
+                try
+                {
+                    var info = await exchange.GetFuturesExchangeInfoAsync(ct);
+                    if (info.Data?.ContractSymbols is { } syms)
+                    {
+                        var candidates = syms
+                            .Where(s => !string.IsNullOrWhiteSpace(s.Symbol) &&
+                                        s.Symbol.EndsWith("-SWAP-USDT", StringComparison.OrdinalIgnoreCase))
+                            .OrderBy(s => s.Symbol, StringComparer.OrdinalIgnoreCase)
+                            .Select(s =>
+                            {
+                                var futures = s.Symbol.Trim().ToUpperInvariant();
+                                var baseAsset = futures[..futures.IndexOf('-')];
+                                return new ChartInstrument(0, baseAsset + "USD", futures, baseAsset + "USDT", baseAsset,
+                                    s.PriceFilter?.TickSize is { } t && t > 0 ? t : 0.01m, 20);
+                            })
+                            .ToList();
+                        ChartSymbolMap.Register(candidates);
+                        instrumentsReady = true;
+                    }
+                    else
+                    {
+                        logger.LogWarning("Futures exchange info returned no contracts; keeping seed instruments and retrying on next request");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning("Failed to load futures contract list: {Message}; keeping seed instruments and retrying on next request", ex.Message);
+                }
+            }
+            finally { instrumentsGate.Release(); }
+        }
 
         IResult Fail(string message) => Results.Json(new { ok = false, error = message });
         long Uid(HttpContext ctx) => ctx.Items.TryGetValue("uid", out var v) && v is long id ? id : 0;
+
+        // Display name for a futures symbol that has no chart instrument
+        // (yet): "TAO-SWAP-USDT" -> "TAOUSD".
+        static string DisplayFor(string? futuresSymbol)
+        {
+            var s = (futuresSymbol ?? "").Trim().ToUpperInvariant();
+            var dash = s.IndexOf('-');
+            return dash > 0 ? s[..dash] + "USD" : (s.Length > 0 ? s : "?");
+        }
 
         static long ToUnixMs(DateTime dt)
         {
@@ -89,11 +145,28 @@ public static class MiniAppEndpoints
             var tick = inst.DefaultTickSize;
             try
             {
-                var info = await exchange.GetFuturesExchangeInfoAsync(ct);
-                var sym = info.Data?.ContractSymbols?.FirstOrDefault(s =>
-                    string.Equals(s.Symbol, inst.FuturesSymbol, StringComparison.OrdinalIgnoreCase));
-                if (sym?.PriceFilter?.TickSize is { } t && t > 0)
-                    tick = t;
+                // One shared exchange-info fetch (cached 10 min) serves every
+                // instrument instead of one full contract list per symbol.
+                if (tickMap is null || DateTimeOffset.UtcNow - tickMap.Value.At >= TimeSpan.FromMinutes(10))
+                {
+                    await tickMapGate.WaitAsync(ct);
+                    try
+                    {
+                        if (tickMap is null || DateTimeOffset.UtcNow - tickMap.Value.At >= TimeSpan.FromMinutes(10))
+                        {
+                            var info = await exchange.GetFuturesExchangeInfoAsync(ct);
+                            var map = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+                            if (info.Data?.ContractSymbols is { } syms)
+                                foreach (var s in syms)
+                                    if (s.PriceFilter?.TickSize is { } t && t > 0)
+                                        map[s.Symbol] = t;
+                            tickMap = (DateTimeOffset.UtcNow, map);
+                        }
+                    }
+                    finally { tickMapGate.Release(); }
+                }
+                if (tickMap is { } shared && shared.Ticks.TryGetValue(inst.FuturesSymbol, out var sharedTick))
+                    tick = sharedTick;
             }
             catch
             {
@@ -122,6 +195,8 @@ public static class MiniAppEndpoints
                 var positions = positionsTask.Result.Data ?? Array.Empty<ToobitPosition>();
                 var openOrders = ordersTask.Result.Data ?? Array.Empty<ToobitFuturesOrder>();
 
+                await EnsureInstrumentsAsync(ct);
+
                 var posObjs = new List<object>();
                 var regEntries = new List<(long, PositionRegistry.Entry)>();
                 long nextId = 1;
@@ -129,18 +204,21 @@ public static class MiniAppEndpoints
                 foreach (var p in positions)
                 {
                     if (p.Position == 0) continue;
+                    // Never drop a live position just because its symbol has no
+                    // chart instrument: show it with its raw symbol name, and
+                    // register the raw futures symbol so close/modify still work.
                     var inst = ChartSymbolMap.Resolve(p.Symbol);
-                    if (inst is null) continue;
                     var side = p.PositionSide == PositionSide.Long ? "LONG" : "SHORT";
                     var qty = Math.Abs(p.Position);
                     var id = nextId++;
-                    regEntries.Add((id, new PositionRegistry.Entry(inst.Id, inst.FuturesSymbol, side, qty)));
+                    regEntries.Add((id, new PositionRegistry.Entry(inst?.Id ?? 0, p.Symbol, side, qty)));
                     unrealized += p.UnrealizedPnl;
                     realized += p.RealizedPnl;
                     posObjs.Add(new
                     {
                         id,
-                        symbolId = inst.Id,
+                        symbolId = inst?.Id ?? 0,
+                        symbol = inst?.DisplaySymbol ?? DisplayFor(p.Symbol),
                         side,
                         qty = (double)qty,
                         entry = (double)p.AveragePrice,
@@ -165,6 +243,7 @@ public static class MiniAppEndpoints
                     {
                         id = o.OrderId,
                         symbolId = inst?.Id ?? 0,
+                        symbol = inst?.DisplaySymbol ?? DisplayFor(o.Symbol),
                         side = sideStr.StartsWith("Buy", StringComparison.OrdinalIgnoreCase) ? "LONG" : "SHORT",
                         kind,
                         status = o.Status.ToString().ToUpperInvariant(),
@@ -272,6 +351,7 @@ public static class MiniAppEndpoints
         // ---------- instruments / market data ----------
         app.MapGet("/api/instruments", async (CancellationToken ct) =>
         {
+            await EnsureInstrumentsAsync(ct);
             var list = new List<object>();
             foreach (var inst in ChartSymbolMap.Instruments)
             {

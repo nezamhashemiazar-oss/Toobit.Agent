@@ -13,7 +13,7 @@ public sealed record ChartInstrument(int Id, string DisplaySymbol, string Future
 
 public static class ChartSymbolMap
 {
-    public static readonly IReadOnlyList<ChartInstrument> Instruments = new[]
+    private static readonly ChartInstrument[] Seed =
     {
         new ChartInstrument(1, "BTCUSD", "BTC-SWAP-USDT", "BTCUSDT", "BTC", 0.1m, 20),
         new ChartInstrument(2, "ETHUSD", "ETH-SWAP-USDT", "ETHUSDT", "ETH", 0.01m, 20),
@@ -21,10 +21,41 @@ public static class ChartSymbolMap
         new ChartInstrument(4, "XRPUSD", "XRP-SWAP-USDT", "XRPUSDT", "XRP", 0.0001m, 10),
     };
 
+    private static readonly object Gate = new();
+    private static readonly List<ChartInstrument> Extra = new();
+
+    /// <summary>Seed instruments (ids 1-4) plus any instruments registered at
+    /// runtime from the exchange's contract list. Ids 1-4 never change, so
+    /// saved drawings/views keyed by id stay valid.</summary>
+    public static IReadOnlyList<ChartInstrument> Instruments
+    {
+        get { lock (Gate) return Seed.Concat(Extra).ToList(); }
+    }
+
+    /// <summary>Registers additional instruments (their Ids are ignored and
+    /// reassigned sequentially after the current maximum). Symbols already
+    /// known (by futures symbol) are skipped. Returns how many were added.</summary>
+    public static int Register(IEnumerable<ChartInstrument> candidates)
+    {
+        lock (Gate)
+        {
+            var known = new HashSet<string>(Seed.Concat(Extra).Select(i => i.FuturesSymbol), StringComparer.OrdinalIgnoreCase);
+            var nextId = Seed.Concat(Extra).Max(i => i.Id) + 1;
+            var added = 0;
+            foreach (var c in candidates)
+            {
+                if (string.IsNullOrWhiteSpace(c.FuturesSymbol) || !known.Add(c.FuturesSymbol)) continue;
+                Extra.Add(c with { Id = nextId++ });
+                added++;
+            }
+            return added;
+        }
+    }
+
     public static ChartInstrument? ById(int id) => Instruments.FirstOrDefault(i => i.Id == id);
 
     /// <summary>
-    /// Resolve a frontend id (1..4), a display symbol (BTCUSD), a spot symbol
+    /// Resolve a frontend id, a display symbol (BTCUSD), a spot symbol
     /// (BTCUSDT), a futures symbol (BTC-SWAP-USDT) or a bare base (BTC).
     /// </summary>
     public static ChartInstrument? Resolve(string? value)

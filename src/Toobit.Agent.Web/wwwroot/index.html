@@ -30,7 +30,7 @@ header::-webkit-scrollbar{display:none}
 .sym{position:relative}
 .sym-btn{display:flex;align-items:center;gap:6px;padding:4px 8px;border-radius:5px;font-weight:700;color:#fff;white-space:nowrap}
 .sym-btn:hover{background:var(--panel2)}
-.menu{position:absolute;top:calc(100% + 4px);left:0;background:var(--panel2);border:1px solid var(--border);border-radius:7px;padding:4px;z-index:50;min-width:230px;box-shadow:0 12px 30px #000a;display:none}
+.menu{position:absolute;top:calc(100% + 4px);left:0;background:var(--panel2);border:1px solid var(--border);border-radius:7px;padding:4px;z-index:50;min-width:230px;box-shadow:0 12px 30px #000a;max-height:60vh;overflow-y:auto;display:none}
 .menu.open{display:block}
 .menu .row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:6px 8px;border-radius:5px;cursor:pointer;white-space:nowrap}
 .menu .row:hover{background:#ffffff0d}
@@ -1959,12 +1959,12 @@ function renderAccount() {
   $('nPos').textContent = A.positions.length ? `(${A.positions.length})` : ''; $('nOrd').textContent = A.orders.length ? `(${A.orders.length})` : '';
   const focus = document.activeElement && document.activeElement.closest('#bPos') ? document.activeElement.id : null;
   if (!focus) $('bPos').innerHTML = A.positions.length ? `<table class="tbl"><tr><th>Symbol</th><th>Side</th><th>Qty</th><th>Entry</th><th>Mark</th><th>Stop loss</th><th>Take profit</th><th>Margin</th><th>P&amp;L</th><th></th></tr>${A.positions.map((p) => `<tr>
-    <td>${esc(symOf(p.symbolId))}</td><td class="${p.side === 'LONG' ? 'up' : 'down'}">${p.side}</td><td>${fq(p.qty)}</td><td>${fp(p.entry, decOf(p.symbolId))}</td><td>${fp(p.mark, decOf(p.symbolId))}</td>
+    <td>${esc(p.symbol || symOf(p.symbolId))}</td><td class="${p.side === 'LONG' ? 'up' : 'down'}">${p.side}</td><td>${fq(p.qty)}</td><td>${fp(p.entry, decOf(p.symbolId))}</td><td>${fp(p.mark, decOf(p.symbolId))}</td>
     <td><input id="sl${p.id}" value="${p.sl > 0 ? p.sl : ''}" placeholder="—"></td><td><input id="tp${p.id}" value="${p.tp > 0 ? p.tp : ''}" placeholder="—"></td>
     <td>${fm(p.margin)}</td><td class="${sgn(p.pnl)}">${fm(p.pnl)}</td>
     <td><button class="act" data-mod="${p.id}">Save SL/TP</button> <button class="act" data-half="${p.id}" data-q="${p.qty}">Close ½</button> <button class="act red" data-close="${p.id}">Close</button></td></tr>`).join('')}</table>` : '<div class="empty">No open positions. Place an order from the order ticket.</div>';
   $('bOrd').innerHTML = A.orders.length ? `<table class="tbl"><tr><th>Symbol</th><th>Type</th><th>Side</th><th>Qty</th><th>Stop</th><th>Limit</th><th>SL</th><th>TP</th><th>Reserved</th><th></th></tr>${A.orders.map((o) => `<tr>
-    <td>${esc(symOf(o.symbolId))}</td><td>${kindLabel(o)}</td><td class="${o.side === 'LONG' ? 'up' : 'down'}">${o.side === 'LONG' ? 'BUY' : 'SELL'}</td><td>${fq(o.qty)}</td>
+    <td>${esc(o.symbol || symOf(o.symbolId))}</td><td>${kindLabel(o)}</td><td class="${o.side === 'LONG' ? 'up' : 'down'}">${o.side === 'LONG' ? 'BUY' : 'SELL'}</td><td>${fq(o.qty)}</td>
     <td>${o.stop > 0 ? fp(o.stop, decOf(o.symbolId)) : '—'}</td><td>${o.limit > 0 ? fp(o.limit, decOf(o.symbolId)) : '—'}</td><td>${o.sl > 0 ? fp(o.sl, decOf(o.symbolId)) : '—'}</td><td>${o.tp > 0 ? fp(o.tp, decOf(o.symbolId)) : '—'}</td>
     <td>${fm(o.reserved)}</td><td><button class="act red" data-cancel="${o.id}">Cancel</button></td></tr>`).join('')}</table>` : '<div class="empty">No pending orders.</div>';
   const reason = { MANUAL: 'Manual', STOP_LOSS: 'Stop loss', TAKE_PROFIT: 'Take profit', LIQUIDATION: 'Liquidation' };
