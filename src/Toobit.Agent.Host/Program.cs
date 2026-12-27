@@ -129,9 +129,13 @@ if (!string.IsNullOrWhiteSpace(watchSymbolsRaw))
         builder.Services.PostConfigure<AgentOptions>(options => options.Autonomous.WatchSymbols = parsedWatchSymbols);
 }
 
-// Logging (stderr, so stdout stays clean for MCP stdio)
+// Logging. With MCP stdio, stdout belongs to the MCP protocol, so logs go to
+// stderr. In a container (Railway) stdio MCP is off; there, only warnings and
+// errors go to stderr so the log viewer stops painting every info line red.
+var stdioMcpPossible = !IsRunningInContainer() || IsTruthy(Environment.GetEnvironmentVariable("MCP_STDIO"));
 builder.Logging.ClearProviders();
-builder.Logging.AddConsole(options => options.LogToStandardErrorThreshold = LogLevel.Trace);
+builder.Logging.AddConsole(options => options.LogToStandardErrorThreshold =
+    stdioMcpPossible ? LogLevel.Trace : LogLevel.Warning);
 builder.Logging.SetMinimumLevel(LogLevel.Information);
 
 // Core services
@@ -148,11 +152,11 @@ builder.Services.AddToobitWeb(registerHostedService: !cliMode && agentOptions.We
 // In a container there is no MCP client on stdin: the stdio transport sees
 // EOF and its completion stops the host right after startup. Skip it there
 // unless MCP was explicitly enabled through the environment.
-var mcpExplicitlyEnabled =
-    HasExplicitAgentEnv("Agent:Mcp:Enabled") ||
-    !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("MCP_ENABLED"));
-var runMcpStdio = !cliMode && agentOptions.Mcp.Enabled &&
-                  (!IsRunningInContainer() || mcpExplicitlyEnabled);
+// MCP_ENABLED alone is NOT enough in a container any more: a leftover
+// MCP_ENABLED=true on Railway kept the stdio transport on, stdin hit EOF and
+// the host shut down ("Server (stream) shutting down" -> "Stopping VM").
+// Only MCP_STDIO=true forces it inside a container.
+var runMcpStdio = !cliMode && agentOptions.Mcp.Enabled && stdioMcpPossible;
 if (runMcpStdio)
 {
     builder.Services.AddToobitMcpTools();
@@ -177,7 +181,7 @@ if (agentOptions.Mcp.Enabled && !runMcpStdio)
     logger.LogWarning(
         "MCP stdio transport disabled because this process is running in a container " +
         "(stdin EOF would shut the host down right after startup). " +
-        "Set MCP_ENABLED=true explicitly to force it.");
+        "Set MCP_STDIO=true to force it.");
 }
 logger.LogInformation("MCP Server: {McpEnabled}", runMcpStdio);
 logger.LogInformation("Autonomous Agent: {AutoEnabled}", agentOptions.Autonomous.Enabled);
@@ -283,3 +287,7 @@ static async Task RunCliAsync(IServiceProvider services)
         }
     }
 }
+
+
+static bool IsTruthy(string? v) =>
+    v is not null && (v.Equals("true", StringComparison.OrdinalIgnoreCase) || v == "1" || v.Equals("yes", StringComparison.OrdinalIgnoreCase));
