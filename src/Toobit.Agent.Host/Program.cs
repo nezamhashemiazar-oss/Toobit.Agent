@@ -98,6 +98,7 @@ MapLegacy("TRADING_CONFIRMATION_TTL_SECONDS", "Agent:Trading:ConfirmationTtlSeco
 MapLegacy("MCP_ENABLED", "Agent:Mcp:Enabled");
 MapLegacy("MCP_READ_ONLY", "Agent:Mcp:ReadOnly");
 MapLegacy("CHAT_MAX_HISTORY_MESSAGES", "Agent:Chat:MaxHistoryMessages");
+MapLegacy("CHAT_TIMEOUT_SECONDS", "Agent:Chat:TimeoutSeconds");
 MapLegacy("TELEGRAM_ENABLED", "Agent:Telegram:Enabled");
 MapLegacy("TELEGRAM_BOT_TOKEN", "Agent:Telegram:BotToken");
 MapLegacy("TELEGRAM_ALLOWED_USER_IDS", "Agent:Telegram:AllowedUserIds");

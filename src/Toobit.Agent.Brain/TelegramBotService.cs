@@ -84,8 +84,25 @@ public sealed class TelegramBotService : BackgroundService
                 foreach (var update in updates)
                 {
                     offset = Math.Max(offset, update.UpdateId + 1);
-                    if (update.Message is not null)
-                        await HandleMessageAsync(http, apiBase, token, update.Message, allowed, stoppingToken);
+                    if (update.Message is null)
+                        continue;
+                    // Handle in the background so one slow LLM reply never
+                    // blocks polling (and every other message) for minutes.
+                    var msg = update.Message;
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            await HandleMessageAsync(http, apiBase, token, msg, allowed, stoppingToken);
+                        }
+                        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                        {
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.LogError("Telegram message handling failed: {Error}", Sanitize(ex.Message, token));
+                        }
+                    }, CancellationToken.None);
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -236,14 +253,34 @@ public sealed class TelegramBotService : BackgroundService
 
         if (!handled)
         {
-            await SendTypingAsync(http, apiBase, token, message.ChatId, ct);
+            var timeout = TimeSpan.FromSeconds(Math.Clamp(_options.Value.Chat.TimeoutSeconds, 20, 600));
+            using var replyCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            replyCts.CancelAfter(timeout);
+            using var typingCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var typing = Task.Run(async () =>
+            {
+                while (!typingCts.IsCancellationRequested)
+                {
+                    try
+                    {
+                        await SendTypingAsync(http, apiBase, token, message.ChatId, typingCts.Token);
+                        await Task.Delay(TimeSpan.FromSeconds(5), typingCts.Token);
+                    }
+                    catch (OperationCanceledException) { break; }
+                }
+            }, CancellationToken.None);
             try
             {
-                reply = await _chat.SendAsync(sessionId, text, ct);
+                reply = await _chat.SendAsync(sessionId, text, replyCts.Token);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 throw;
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogWarning("Chat reply for chat {ChatId} timed out after {Seconds}s (LLM/tools too slow).", message.ChatId, (int)timeout.TotalSeconds);
+                reply = $"The AI took longer than {(int)timeout.TotalSeconds}s and was stopped. Try again, or a shorter question. (CHAT_TIMEOUT_SECONDS)";
             }
             catch (InvalidOperationException ex) when (ex.Message.StartsWith("No LLM is configured", StringComparison.Ordinal))
             {
@@ -263,6 +300,10 @@ public sealed class TelegramBotService : BackgroundService
                     _logger.LogError("LLM call failed for chat {ChatId} ({Error}) - {Hint}", message.ChatId, info.Describe(), info.Hint());
                     reply = $"The AI provider returned an error ({info.Describe()}).\nFix: {info.Hint()}";
                 }
+            }
+            finally
+            {
+                typingCts.Cancel();
             }
         }
 

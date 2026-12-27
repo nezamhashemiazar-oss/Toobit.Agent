@@ -325,6 +325,13 @@ public sealed class ChatOptions
     /// Number of previous user/assistant messages kept per conversation.
     /// </summary>
     public int MaxHistoryMessages { get; set; } = 20;
+
+    /// <summary>
+    /// Max seconds one chat reply may take (LLM + tool calls). After this the
+    /// user gets a "took too long" answer instead of the bot hanging.
+    /// Env: CHAT_TIMEOUT_SECONDS.
+    /// </summary>
+    public int TimeoutSeconds { get; set; } = 120;
 }
 
 public sealed class TelegramOptions
