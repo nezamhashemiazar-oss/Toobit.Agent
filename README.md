@@ -137,7 +137,7 @@ Debian/Ubuntu), use Option B — it works on every glibc distro:
 **Option B — official install script** (per-user install, no root needed):
 
 ```bash
-curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh && bash /tmp/dotnet-install.sh --channel 11.0 --install-dir "$HOME/.dotnet"
+curl -fsSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 11.0 --install-dir "$HOME/.dotnet"
 ```
 
 ```
@@ -404,7 +404,7 @@ Then, in either distro (it works there because they have glibc), install the
 SDK with the official install script, clone the repo, and build:
 
 ```bash
-curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh && bash /tmp/dotnet-install.sh --channel 11.0 --install-dir "$HOME/.dotnet"
+curl -fsSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 11.0 --install-dir "$HOME/.dotnet"
 
 git clone https://github.com/qezawat-a/Toobit.Agent.git ~/Toobit.Agent
 cd ~/Toobit.Agent
